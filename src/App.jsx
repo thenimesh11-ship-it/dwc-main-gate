@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import "./App.css";
+import BroadcastAlert from "./BroadcastAlert";
 import {
   postToGoogle,
   syncFromGoogle,
@@ -929,6 +930,9 @@ export default function App() {
                       </tbody>
                     </table>
                   </div>
+                  {user.role === "CONTROL_ROOM" && (
+                    <BroadcastAlert user={{ id: user.id, password: sessionPassword }} />
+                  )}
                 </div>
               )}
 

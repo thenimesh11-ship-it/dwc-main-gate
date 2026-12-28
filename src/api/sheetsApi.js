@@ -160,6 +160,34 @@ export async function postToGoogle(payload) {
   }
 }
 
+export async function sendBroadcastAlert({ userId, password, title, body }) {
+  const cleanTitle = String(title || "DWC Main Gate Alert").trim() || "DWC Main Gate Alert";
+  const cleanBody = String(body || "").trim();
+
+  if (!cleanBody) {
+    return { ok: false, error: "Notification message is required" };
+  }
+
+  const res = await postToGoogle({
+    action: "sendBroadcast",
+    userId: String(userId || "").trim().toUpperCase(),
+    password: String(password || "").trim(),
+    data: {
+      title: cleanTitle,
+      body: cleanBody,
+    },
+  });
+
+  if (!res || res.ok === false) {
+    return {
+      ok: false,
+      error: (res && res.error) || "Failed to send notification",
+    };
+  }
+
+  return res;
+}
+
 export async function syncFromGoogle(role = "GATE") {
   if (!isGoogleBackendConfigured()) {
     return { ok: false, error: "VITE_APPS_SCRIPT_URL missing" };
