@@ -1,6 +1,12 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import "./App.css";
-import { postToGoogle, syncFromGoogle, isGoogleBackendConfigured } from "./api/sheetsApi";
+import {
+  postToGoogle,
+  syncFromGoogle,
+  isGoogleBackendConfigured,
+  normalizeDate,
+  normalizeTime,
+} from "./api/sheetsApi";
 
 // Fallback demo accounts when VITE_APPS_SCRIPT_URL is not configured
 const DEMO_USERS = {
@@ -20,7 +26,7 @@ const NAV_ITEMS = [
   { id: "reports", label: "Daily Reports", icon: "📄", group: "records" },
 ];
 
-// GATE = gate operations only; CONTROL_ROOM = full access (Foreman Override removed)
+// GATE = gate operations only; CONTROL_ROOM = full access
 const ROLE_TABS = {
   GATE: ["dashboard", "control-room", "truck-entry", "truck-exit", "staff", "visitors", "inspection"],
   CONTROL_ROOM: NAV_ITEMS.map((item) => item.id),
@@ -50,14 +56,12 @@ const loadStorage = (key, fallback) => {
 const nowTime = () => new Date().toLocaleTimeString("en-GB", { hour12: false });
 const todayDate = () => new Date().toISOString().slice(0, 10);
 
-// Split pipe-separated Drive URLs stored in Google Sheets PhotoLinks
 const parsePhotoLinks = (links) =>
   String(links || "")
     .split("|")
     .map((u) => u.trim())
     .filter(Boolean);
 
-// Convert Drive view URLs to thumbnail URLs for PDF/print preview when accessible
 const getDriveThumbnailUrl = (url) => {
   const match =
     String(url || "").match(/\/d\/([a-zA-Z0-9_-]+)/) ||
@@ -65,7 +69,6 @@ const getDriveThumbnailUrl = (url) => {
   return match ? `https://drive.google.com/thumbnail?id=${match[1]}&sz=w600` : url;
 };
 
-// Unified photo array: prefer local compressed base64 from current session, fallback to Drive links
 const getRecordPhotos = (record) => {
   if (Array.isArray(record?.photos) && record.photos.length > 0) {
     return record.photos.map((p, idx) => ({
@@ -81,7 +84,6 @@ const getRecordPhotos = (record) => {
   }));
 };
 
-// Download current daily report as Excel-ready CSV
 const downloadReportCsv = (filename, headers, rows) => {
   const escape = (val) => `"${String(val ?? "").replace(/"/g, '""')}"`;
   const csv = [headers.map(escape).join(","), ...rows.map((r) => r.map(escape).join(","))].join("\n");
@@ -105,7 +107,7 @@ const playAlertBeep = () => {
     osc.start();
     osc.stop(ctx.currentTime + 0.35);
   } catch {
-    // Ignore autoplay restriction errors
+    // Ignore autoplay restrictions
   }
 };
 
@@ -280,6 +282,7 @@ function PhotoField({ label, photos, maxPhotos, onAddPhotos, onRemovePhoto, onOp
 export default function App() {
   const [darkMode, setDarkMode] = useState(() => localStorage.getItem("dwc_theme") !== "light");
   const [user, setUser] = useState(null);
+  const [sessionPassword, setSessionPassword] = useState("");
   const [userId, setUserId] = useState("");
   const [password, setPassword] = useState("");
   const [loginError, setLoginError] = useState("");
@@ -307,6 +310,7 @@ export default function App() {
   const [inspections, setInspections] = useState(() => loadStorage("dwc_inspections", []));
 
   const seenPendingIdsRef = useRef(new Set());
+  const syncInFlightRef = useRef(false);
 
   const [ctrlForm, setCtrlForm] = useState({ truckNo: "", action: "Allow Entry", allowedBy: "" });
   const [entryForm, setEntryForm] = useState({
@@ -346,79 +350,153 @@ export default function App() {
   useEffect(() => persistSafe("dwc_inspections", inspections), [inspections]);
 
   const runSync = useCallback(async (role) => {
-    if (!isGoogleBackendConfigured()) return;
+    if (!isGoogleBackendConfigured() || syncInFlightRef.current) return;
+    syncInFlightRef.current = true;
     try {
       const res = await syncFromGoogle(role);
-      if (!res || !res.ok) return;
+      if (!res || !res.ok) {
+        setSyncStatus("Sync Retry");
+        return;
+      }
       setSyncStatus("Synced");
 
       const remoteQueue = (res.controlQueue || []).map((q, idx) => ({
-        id: q.ID || `${q.TruckNo}-${idx}`, date: q.Date, time: q.Time,
-        truckNo: String(q.TruckNo || "").toUpperCase(), action: q.Action, allowedBy: q.AllowedBy, status: q.Status,
+        id: q.id || `${q.truckNo || "Q"}-${idx}`,
+        date: normalizeDate(q.date),
+        time: normalizeTime(q.time),
+        truckNo: String(q.truckNo || "").toUpperCase(),
+        action: q.action,
+        allowedBy: q.allowedBy,
+        status: q.status || "Pending",
       }));
       setControlQueue(remoteQueue);
 
-      const newPending = remoteQueue.filter((q) => q.status === "Pending" && !seenPendingIdsRef.current.has(String(q.id)));
+      const newPending = remoteQueue.filter(
+        (q) => q.status === "Pending" && !seenPendingIdsRef.current.has(String(q.id))
+      );
       if (newPending.length > 0 && seenPendingIdsRef.current.size > 0) {
         playAlertBeep();
         notify(`📡 Control Room Allowed: ${newPending[0].truckNo} (${newPending[0].action})`);
       }
-      remoteQueue.forEach((q) => { if (q.status === "Pending") seenPendingIdsRef.current.add(String(q.id)); });
+      remoteQueue.forEach((q) => {
+        if (q.status === "Pending") seenPendingIdsRef.current.add(String(q.id));
+      });
 
       if (role === "CONTROL_ROOM") {
         if (Array.isArray(res.entries)) {
-          setEntries(res.entries.map((r, idx) => ({
-            id: r.ID || `e-${idx}`, date: r.Date, inTime: r.InTime, truckNo: r.TruckNo,
-            trailerNo: r.TrailerNo, trailerRtaNo: r.TrailerRtaNo || "", driverCode: r.DriverCode,
-            department: r.Dept, dieselType: r.DieselType, isReefer: r.DieselType === "Reefer Trailer",
-            reeferDieselQty: Number(r.ReeferDieselQty || 0), damageRemark: r.DamageRemark,
-            loadStatus: r.LoadStatus, sealNo: r.SealNo, photoLinks: r.PhotoLinks || "", photos: [], officer: r.OfficerID,
-          })));
+          setEntries(
+            res.entries.map((r, idx) => ({
+              id: r.id || `e-${idx}`,
+              date: normalizeDate(r.date),
+              inTime: normalizeTime(r.inTime),
+              truckNo: r.truckNo,
+              trailerNo: r.trailerNo,
+              trailerRtaNo: r.trailerRtaNo || "",
+              driverCode: r.driverCode,
+              department: r.department,
+              dieselType: r.dieselType,
+              isReefer: r.dieselType === "Reefer Trailer" || Number(r.reeferDieselQty || 0) > 0,
+              reeferDieselQty: Number(r.reeferDieselQty || 0),
+              damageRemark: r.damageRemark,
+              loadStatus: r.loadStatus,
+              sealNo: r.sealNo,
+              photoLinks: r.photoLinks || "",
+              photos: [],
+              officer: r.officerId,
+            }))
+          );
         }
         if (Array.isArray(res.exits)) {
-          setExits(res.exits.map((r, idx) => ({
-            id: r.ID || `x-${idx}`, date: r.Date, exitTime: r.ExitTime, truckNo: r.TruckNo,
-            trailerNo: r.TrailerNo, trailerRtaNo: r.TrailerRtaNo || "", driverCode: r.DriverCode,
-            department: r.Dept, loadStatus: r.LoadStatus, sealNo: r.SealNo,
-            damageRemark: r.DamageRemark, photoLinks: r.PhotoLinks || "", photos: [], officer: r.OfficerID,
-          })));
+          setExits(
+            res.exits.map((r, idx) => ({
+              id: r.id || `x-${idx}`,
+              date: normalizeDate(r.date),
+              exitTime: normalizeTime(r.exitTime),
+              truckNo: r.truckNo,
+              trailerNo: r.trailerNo,
+              trailerRtaNo: r.trailerRtaNo || "",
+              driverCode: r.driverCode,
+              department: r.department,
+              loadStatus: r.loadStatus,
+              sealNo: r.sealNo,
+              damageRemark: r.damageRemark,
+              photoLinks: r.photoLinks || "",
+              photos: [],
+              officer: r.officerId,
+            }))
+          );
         }
         if (Array.isArray(res.staffLogs)) {
-          setStaffLogs(res.staffLogs.map((s, idx) => ({
-            id: s.ID || `s-${idx}`, date: s.Date, vehicleNo: s.VehicleNo, staffName: s.StaffName,
-            staffCode: s.StaffCode, inTime: s.InTime, outTime: s.OutTime || "", remark: s.Remark || "", officer: s.OfficerID,
-          })));
+          setStaffLogs(
+            res.staffLogs.map((s, idx) => ({
+              id: s.id || `s-${idx}`,
+              date: normalizeDate(s.date),
+              vehicleNo: s.vehicleNo,
+              staffName: s.staffName,
+              staffCode: s.staffCode,
+              inTime: normalizeTime(s.inTime),
+              outTime: normalizeTime(s.outTime),
+              remark: s.remark || "",
+              officer: s.officerId,
+            }))
+          );
         }
         if (Array.isArray(res.visitors)) {
-          setVisitors(res.visitors.map((v, idx) => ({
-            id: v.ID || `v-${idx}`, date: v.Date, vehicleNo: v.VehicleNo || "", name: v.Name,
-            purpose: v.Purpose, allowedBy: v.AllowedBy, inTime: v.InTime, exitTime: v.ExitTime || "", officer: v.OfficerID,
-          })));
+          setVisitors(
+            res.visitors.map((v, idx) => ({
+              id: v.id || `v-${idx}`,
+              date: normalizeDate(v.date),
+              vehicleNo: v.vehicleNo || "",
+              name: v.name,
+              purpose: v.purpose,
+              allowedBy: v.allowedBy,
+              inTime: normalizeTime(v.inTime),
+              exitTime: normalizeTime(v.exitTime),
+              officer: v.officerId,
+            }))
+          );
         }
         if (Array.isArray(res.inspections)) {
-          setInspections(res.inspections.map((i, idx) => ({
-            id: i.ID || `i-${idx}`, date: i.Date, time: i.Time, customer: i.Customer, truckNo: i.TruckNo,
-            trailerNo: i.TrailerNo, status: i.Status, rejectReason: i.RejectReason || "",
-            photoLinks: i.PhotoLinks || "", photos: [], officer: i.OfficerID,
-          })));
+          setInspections(
+            res.inspections.map((i, idx) => ({
+              id: i.id || `i-${idx}`,
+              date: normalizeDate(i.date),
+              time: normalizeTime(i.time),
+              customer: i.customer,
+              truckNo: i.truckNo,
+              trailerNo: i.trailerNo,
+              status: i.status,
+              rejectReason: i.rejectReason || "",
+              photoLinks: i.photoLinks || "",
+              photos: [],
+              officer: i.officerId,
+            }))
+          );
         }
       }
     } catch {
       setSyncStatus("Sync Retry");
+    } finally {
+      syncInFlightRef.current = false;
     }
   }, [notify]);
 
   useEffect(() => {
     if (!user) return;
     runSync(user.role);
-    const interval = setInterval(() => runSync(user.role), 10000);
+    const interval = setInterval(() => runSync(user.role), 20000);
     return () => clearInterval(interval);
   }, [user, runSync]);
 
   const pushRecord = async (action, data) => {
-    if (!isGoogleBackendConfigured()) return;
+    if (!isGoogleBackendConfigured()) return null;
     try {
-      const res = await postToGoogle({ action, userId: user.id, data });
+      const res = await postToGoogle({
+        action,
+        userId: user.id,
+        password: sessionPassword,
+        data,
+      });
       if (!res?.ok) notify(`Sheet warning: ${res?.error || "Check Apps Script"}`);
       return res;
     } catch {
@@ -438,6 +516,7 @@ export default function App() {
         const res = await postToGoogle({ action: "login", userId: id, password: pass });
         if (res?.ok && res.user) {
           seenPendingIdsRef.current = new Set();
+          setSessionPassword(pass);
           setUser(res.user);
           if (Notification?.permission === "default") Notification.requestPermission().catch(() => {});
           return;
@@ -445,8 +524,12 @@ export default function App() {
         setLoginError(res?.error || "Invalid credentials in Google Sheet.");
         return;
       }
-      if (DEMO_USERS[id] && DEMO_USERS[id].pass === pass) setUser({ id, ...DEMO_USERS[id] });
-      else setLoginError("Invalid User ID or Password. Try SEC001 or CTRL01 (1234)");
+      if (DEMO_USERS[id] && DEMO_USERS[id].pass === pass) {
+        setSessionPassword(pass);
+        setUser({ id, ...DEMO_USERS[id] });
+      } else {
+        setLoginError("Invalid User ID or Password. Try SEC001 or CTRL01 (1234)");
+      }
     } catch {
       setLoginError("Could not reach Google backend. Check Web App URL.");
     } finally {
@@ -455,7 +538,12 @@ export default function App() {
   };
 
   const handleLogout = () => {
-    setCameraTarget(null); setUser(null); setUserId(""); setPassword(""); setActiveTab("dashboard");
+    setCameraTarget(null);
+    setUser(null);
+    setSessionPassword("");
+    setUserId("");
+    setPassword("");
+    setActiveTab("dashboard");
     seenPendingIdsRef.current = new Set();
   };
 
@@ -464,7 +552,8 @@ export default function App() {
 
   const selectTab = (id) => {
     if (!allowedTabs.includes(id)) { notify("Access restricted to Control Room."); return; }
-    setActiveTab(id); setSidebarOpen(false);
+    setActiveTab(id);
+    setSidebarOpen(false);
   };
 
   const appendPhotosToTarget = (target, incoming, maxPhotos) => {
@@ -616,11 +705,11 @@ export default function App() {
     }
   };
 
-  const dayEntries = entries.filter((r) => r.date === dashDate);
-  const dayExits = exits.filter((r) => r.date === dashDate);
-  const dayStaff = staffLogs.filter((s) => s.date === dashDate);
-  const dayVisitors = visitors.filter((v) => v.date === dashDate);
-  const dayInsp = inspections.filter((i) => i.date === dashDate);
+  const dayEntries = entries.filter((r) => normalizeDate(r.date) === dashDate);
+  const dayExits = exits.filter((r) => normalizeDate(r.date) === dashDate);
+  const dayStaff = staffLogs.filter((s) => normalizeDate(s.date) === dashDate);
+  const dayVisitors = visitors.filter((v) => normalizeDate(v.date) === dashDate);
+  const dayInsp = inspections.filter((i) => normalizeDate(i.date) === dashDate);
   const pendingQueue = controlQueue.filter((q) => q.status === "Pending");
 
   const dayReeferDiesel = dayEntries.reduce((sum, r) => sum + Number(r.reeferDieselQty || 0), 0);
@@ -1038,17 +1127,17 @@ export default function App() {
               )}
 
               {user.role === "CONTROL_ROOM" && activeTab === "reports" && (() => {
-                const dayEntriesR = entries.filter((r) => r.date === reportDate);
-                const dayExitsR = exits.filter((r) => r.date === reportDate);
-                const dayStaffR = staffLogs.filter((s) => s.date === reportDate);
-                const dayVisitorsR = visitors.filter((v) => v.date === reportDate);
+                const dayEntriesR = entries.filter((r) => normalizeDate(r.date) === reportDate);
+                const dayExitsR = exits.filter((r) => normalizeDate(r.date) === reportDate);
+                const dayStaffR = staffLogs.filter((s) => normalizeDate(s.date) === reportDate);
+                const dayVisitorsR = visitors.filter((v) => normalizeDate(v.date) === reportDate);
                 const dayReeferR = dayEntriesR.filter(
                   (r) => r.isReefer || r.dieselType === "Reefer Trailer" || Number(r.reeferDieselQty) > 0
                 );
                 const dayDomesticR = dayEntriesR.filter((r) => r.department === "DOMESTIC");
                 const inspQuery = inspSearchTruck.trim().toUpperCase();
                 const dayInspR = inspections.filter((i) =>
-                  inspQuery ? String(i.truckNo || "").toUpperCase().includes(inspQuery) : i.date === reportDate
+                  inspQuery ? String(i.truckNo || "").toUpperCase().includes(inspQuery) : normalizeDate(i.date) === reportDate
                 );
 
                 const reportTitle = REPORT_TYPES.find((rt) => rt.id === reportType)?.label || "Daily Report";
