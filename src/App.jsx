@@ -16,18 +16,17 @@ const DEMO_USERS = {
 };
 
 const NAV_ITEMS = [
-  { id: "dashboard", label: "Daily Status", icon: "📊", group: "main" },
-  { id: "control-room", label: "Control Room Auth", icon: "📡", group: "main" },
-  { id: "truck-entry", label: "Truck Entry", icon: "🚚", group: "ops" },
-  { id: "truck-exit", label: "Truck Exit", icon: "↗️", group: "ops" },
-  { id: "staff", label: "Staff Vehicles", icon: "🚗", group: "ops" },
-  { id: "visitors", label: "Visitors", icon: "👤", group: "ops" },
-  { id: "inspection", label: "Daily Inspection", icon: "📋", group: "ops" },
+  { id: "dashboard", label: "Status", icon: "📊", group: "primary" },
+  { id: "truck-entry", label: "Entry", icon: "🚚", group: "primary" },
+  { id: "truck-exit", label: "Exit", icon: "↗️", group: "primary" },
+  { id: "control-room", label: "Control", icon: "📡", group: "primary" },
+  { id: "staff", label: "Staff Vehicles", icon: "🚗", group: "more" },
+  { id: "visitors", label: "Visitors", icon: "👤", group: "more" },
+  { id: "inspection", label: "Daily Inspection", icon: "📋", group: "more" },
   { id: "search", label: "Truck Search", icon: "🔍", group: "records" },
   { id: "reports", label: "Daily Reports", icon: "📄", group: "records" },
 ];
 
-// GATE = gate operations only; CONTROL_ROOM = full access
 const ROLE_TABS = {
   GATE: ["dashboard", "control-room", "truck-entry", "truck-exit", "staff", "visitors", "inspection"],
   CONTROL_ROOM: NAV_ITEMS.map((item) => item.id),
@@ -36,13 +35,13 @@ const ROLE_TABS = {
 const DEPARTMENTS = ["GCC", "DOMESTIC", "EKSC", "CAR"];
 
 const REPORT_TYPES = [
-  { id: "entry", label: "Entry Report" },
-  { id: "exit", label: "Exit Report" },
-  { id: "staff", label: "Staff Vehicles Report" },
-  { id: "visitor", label: "Visitor Report" },
-  { id: "reefer-diesel", label: "Reefer Diesel Report" },
-  { id: "domestic-diesel", label: "Domestic Truck Diesel Report" },
-  { id: "inspection", label: "Daily Inspection Report" },
+  { id: "entry", label: "Entry" },
+  { id: "exit", label: "Exit" },
+  { id: "staff", label: "Staff" },
+  { id: "visitor", label: "Visitor" },
+  { id: "reefer-diesel", label: "Reefer (Gal)" },
+  { id: "domestic-diesel", label: "Domestic" },
+  { id: "inspection", label: "Inspection" },
 ];
 
 const loadStorage = (key, fallback) => {
@@ -55,7 +54,14 @@ const loadStorage = (key, fallback) => {
 };
 
 const nowTime = () => new Date().toLocaleTimeString("en-GB", { hour12: false });
+const nowTimeShort = () => nowTime().slice(0, 5);
 const todayDate = () => new Date().toISOString().slice(0, 10);
+
+const formatTimeForSave = (t) => {
+  const clean = String(t || "").trim();
+  if (!clean) return nowTime();
+  return clean.length === 5 ? `${clean}:00` : clean;
+};
 
 const parsePhotoLinks = (links) =>
   String(links || "")
@@ -175,7 +181,11 @@ function LiveCameraModal({ open, title, maxPhotos = 10, currentCount = 0, onCapt
       }
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: { ideal: mode }, width: { ideal: 1280 }, height: { ideal: 720 } },
+          video: {
+            facingMode: { ideal: mode },
+            width: { ideal: 1920 },
+            height: { ideal: 1080 },
+          },
           audio: false,
         });
         streamRef.current = stream;
@@ -184,7 +194,7 @@ function LiveCameraModal({ open, title, maxPhotos = 10, currentCount = 0, onCapt
           await videoRef.current.play();
         }
       } catch {
-        const msg = "Camera permission denied or unavailable. Check HTTPS/permissions.";
+        const msg = "Camera permission denied or unavailable.";
         setCameraError(msg);
         onError?.(msg);
       }
@@ -197,8 +207,13 @@ function LiveCameraModal({ open, title, maxPhotos = 10, currentCount = 0, onCapt
       stopStream();
       return;
     }
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     startCamera(facingMode);
-    return () => stopStream();
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      stopStream();
+    };
   }, [open, facingMode, startCamera, stopStream]);
 
   if (!open) return null;
@@ -226,23 +241,37 @@ function LiveCameraModal({ open, title, maxPhotos = 10, currentCount = 0, onCapt
   };
 
   return (
-    <div className="camera-backdrop" role="dialog" aria-modal="true">
-      <div className="camera-modal">
-        <div className="camera-header">
+    <div className="camera-backdrop camera-fullscreen" role="dialog" aria-modal="true">
+      <div className="camera-modal camera-modal-fullscreen">
+        <div className="camera-video-wrap camera-video-fullscreen">
+          <video ref={videoRef} playsInline muted autoPlay />
+        </div>
+
+        <div className="camera-header camera-header-overlay">
           <div>
             <h3>{title || "Live Gate Camera"}</h3>
-            <p style={{ fontSize: "12px", color: "var(--text-secondary)" }}>Captured: {currentCount} / {maxPhotos}</p>
+            <p className="muted-sm">Captured: {currentCount} / {maxPhotos}</p>
           </div>
           <button type="button" className="btn-danger-sm" onClick={onClose}>Close</button>
         </div>
-        <div className="camera-video-wrap"><video ref={videoRef} playsInline muted autoPlay /></div>
-        {cameraError && <p className="error-text" style={{ marginTop: "10px" }}>{cameraError}</p>}
-        <div className="camera-actions">
-          <button type="button" className="btn-primary" disabled={busy || remaining <= 0 || Boolean(cameraError)} onClick={handleSnap}>
-            {busy ? "Saving..." : `📸 Capture Photo (${remaining} left)`}
+
+        {cameraError && <p className="error-text camera-error-overlay">{cameraError}</p>}
+
+        <div className="camera-actions camera-actions-overlay">
+          <button
+            type="button"
+            className="btn-secondary camera-flip-btn"
+            onClick={() => setFacingMode((m) => (m === "environment" ? "user" : "environment"))}
+          >
+            🔄 Flip
           </button>
-          <button type="button" className="btn-secondary" onClick={() => setFacingMode((m) => (m === "environment" ? "user" : "environment"))}>
-            🔄 {facingMode === "environment" ? "Front Cam" : "Back Cam"}
+          <button
+            type="button"
+            className="btn-primary camera-shutter-btn"
+            disabled={busy || remaining <= 0 || Boolean(cameraError)}
+            onClick={handleSnap}
+          >
+            {busy ? "Saving..." : `📸 Snap (${remaining} left)`}
           </button>
         </div>
       </div>
@@ -254,28 +283,36 @@ function PhotoField({ label, photos, maxPhotos, onAddPhotos, onRemovePhoto, onOp
   return (
     <div className="form-group form-group-full">
       <label>{label} ({photos.length} / {maxPhotos})</label>
-      <div style={{ display: "flex", flexWrap: "wrap", gap: "10px", alignItems: "center" }}>
-        <button type="button" className="btn-secondary" disabled={photos.length >= maxPhotos} onClick={onOpenCamera}>📷 Take Live Photo</button>
-        <input
-          type="file"
-          accept="image/*"
-          capture="environment"
-          multiple
-          disabled={photos.length >= maxPhotos}
-          onChange={(e) => {
-            onAddPhotos(e.target.files);
-            e.target.value = "";
-          }}
-        />
+      <div className="photo-action-row">
+        <button type="button" className="btn-secondary" disabled={photos.length >= maxPhotos} onClick={onOpenCamera}>
+          📷 Camera
+        </button>
+        <label className={`btn-secondary file-btn ${photos.length >= maxPhotos ? "disabled" : ""}`}>
+          🖼️ Gallery
+          <input
+            type="file"
+            accept="image/*"
+            capture="environment"
+            multiple
+            hidden
+            disabled={photos.length >= maxPhotos}
+            onChange={(e) => {
+              onAddPhotos(e.target.files);
+              e.target.value = "";
+            }}
+          />
+        </label>
       </div>
-      <div className="photo-preview-grid">
-        {photos.map((p, idx) => (
-          <div className="photo-thumb" key={`${p.name}-${idx}`}>
-            <img src={p.dataUrl} alt={p.name} />
-            <button type="button" onClick={() => onRemovePhoto(idx)}>×</button>
-          </div>
-        ))}
-      </div>
+      {photos.length > 0 && (
+        <div className="photo-preview-grid">
+          {photos.map((p, idx) => (
+            <div className="photo-thumb" key={`${p.name}-${idx}`}>
+              <img src={p.dataUrl} alt={p.name} />
+              <button type="button" onClick={() => onRemovePhoto(idx)}>×</button>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -290,12 +327,12 @@ export default function App() {
   const [authBusy, setAuthBusy] = useState(false);
 
   const [activeTab, setActiveTab] = useState("dashboard");
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [moreSheetOpen, setMoreSheetOpen] = useState(false);
   const [clock, setClock] = useState(nowTime());
   const [toast, setToast] = useState("");
   const [cameraTarget, setCameraTarget] = useState(null);
   const [dashDate, setDashDate] = useState(todayDate());
-  const [syncStatus, setSyncStatus] = useState(isGoogleBackendConfigured() ? "Google Connected" : "Local Mode");
+  const [syncStatus, setSyncStatus] = useState(isGoogleBackendConfigured() ? "Connected" : "Local");
 
   const [searchQuery, setSearchQuery] = useState("");
   const [reportType, setReportType] = useState("entry");
@@ -315,17 +352,21 @@ export default function App() {
 
   const [ctrlForm, setCtrlForm] = useState({ truckNo: "", action: "Allow Entry", allowedBy: "" });
   const [entryForm, setEntryForm] = useState({
+    inTime: nowTimeShort(),
     truckNo: "", trailerNo: "", trailerRtaNo: "", driverCode: "", department: "GCC",
     isReefer: false, reeferDieselQty: "", damageRemark: "", loadStatus: "Loaded", sealNo: "", photos: [],
   });
   const [exitForm, setExitForm] = useState({
+    exitTime: nowTimeShort(),
     truckNo: "", trailerNo: "", trailerRtaNo: "", driverCode: "", department: "GCC",
     loadStatus: "Loaded", sealNo: "", damageRemark: "", photos: [],
   });
-  const [staffForm, setStaffForm] = useState({ vehicleNo: "", staffName: "", staffCode: "", remark: "" });
-  const [visitorForm, setVisitorForm] = useState({ vehicleNo: "", name: "", purpose: "", allowedBy: "" });
+  const [staffForm, setStaffForm] = useState({ inTime: nowTimeShort(), vehicleNo: "", staffName: "", remark: "" });
+  const [staffOutTimes, setStaffOutTimes] = useState({});
+  const [visitorForm, setVisitorForm] = useState({ inTime: nowTimeShort(), vehicleNo: "", name: "", purpose: "", allowedBy: "" });
+  const [visitorOutTimes, setVisitorOutTimes] = useState({});
   const [inspForm, setInspForm] = useState({
-    customer: "", truckNo: "", trailerNo: "", status: "Pass", rejectReason: "", photos: [],
+    time: nowTimeShort(), customer: "", truckNo: "", trailerNo: "", status: "Pass", rejectReason: "", photos: [],
   });
 
   const notify = useCallback((msg) => {
@@ -340,7 +381,7 @@ export default function App() {
   }, []);
 
   const persistSafe = (key, value) => {
-    try { localStorage.setItem(key, JSON.stringify(value)); } catch { notify("Local cache full — Google Sheets still keeps records."); }
+    try { localStorage.setItem(key, JSON.stringify(value)); } catch { notify("Local cache full — synced to Sheets."); }
   };
 
   useEffect(() => persistSafe("dwc_ctrl_queue", controlQueue), [controlQueue]);
@@ -356,7 +397,7 @@ export default function App() {
     try {
       const res = await syncFromGoogle(role);
       if (!res || !res.ok) {
-        setSyncStatus("Sync Retry");
+        setSyncStatus("Retry");
         return;
       }
       setSyncStatus("Synced");
@@ -377,7 +418,7 @@ export default function App() {
       );
       if (newPending.length > 0 && seenPendingIdsRef.current.size > 0) {
         playAlertBeep();
-        notify(`📡 Control Room Allowed: ${newPending[0].truckNo} (${newPending[0].action})`);
+        notify(`📡 Allowed: ${newPending[0].truckNo} (${newPending[0].action})`);
       }
       remoteQueue.forEach((q) => {
         if (q.status === "Pending") seenPendingIdsRef.current.add(String(q.id));
@@ -391,8 +432,8 @@ export default function App() {
               date: normalizeDate(r.date),
               inTime: normalizeTime(r.inTime),
               truckNo: r.truckNo,
-              trailerNo: r.trailerNo,
-              trailerRtaNo: r.trailerRtaNo || "",
+              trailerNo: r.trailerNo || r.TrailerNo || "",
+              trailerRtaNo: r.trailerRtaNo || r.TrailerRtaNo || "",
               driverCode: r.driverCode,
               department: r.department,
               dieselType: r.dieselType,
@@ -414,8 +455,8 @@ export default function App() {
               date: normalizeDate(r.date),
               exitTime: normalizeTime(r.exitTime),
               truckNo: r.truckNo,
-              trailerNo: r.trailerNo,
-              trailerRtaNo: r.trailerRtaNo || "",
+              trailerNo: r.trailerNo || r.TrailerNo || "",
+              trailerRtaNo: r.trailerRtaNo || r.TrailerRtaNo || "",
               driverCode: r.driverCode,
               department: r.department,
               loadStatus: r.loadStatus,
@@ -434,7 +475,6 @@ export default function App() {
               date: normalizeDate(s.date),
               vehicleNo: s.vehicleNo,
               staffName: s.staffName,
-              staffCode: s.staffCode,
               inTime: normalizeTime(s.inTime),
               outTime: normalizeTime(s.outTime),
               remark: s.remark || "",
@@ -465,7 +505,7 @@ export default function App() {
               time: normalizeTime(i.time),
               customer: i.customer,
               truckNo: i.truckNo,
-              trailerNo: i.trailerNo,
+              trailerNo: i.trailerNo || i.TrailerNo || "",
               status: i.status,
               rejectReason: i.rejectReason || "",
               photoLinks: i.photoLinks || "",
@@ -476,7 +516,7 @@ export default function App() {
         }
       }
     } catch {
-      setSyncStatus("Sync Retry");
+      setSyncStatus("Retry");
     } finally {
       syncInFlightRef.current = false;
     }
@@ -501,7 +541,7 @@ export default function App() {
       if (!res?.ok) notify(`Sheet warning: ${res?.error || "Check Apps Script"}`);
       return res;
     } catch {
-      notify("Saved locally; Google sync will retry.");
+      notify("Saved locally; will retry sync.");
       return null;
     }
   };
@@ -529,10 +569,10 @@ export default function App() {
         setSessionPassword(pass);
         setUser({ id, ...DEMO_USERS[id] });
       } else {
-        setLoginError("Invalid User ID or Password. Try SEC001 or CTRL01 (1234)");
+        setLoginError("Invalid User ID or Password.");
       }
     } catch {
-      setLoginError("Could not reach Google backend. Check Web App URL.");
+      setLoginError("Could not reach backend. Check Web App URL.");
     } finally {
       setAuthBusy(false);
     }
@@ -540,6 +580,7 @@ export default function App() {
 
   const handleLogout = () => {
     setCameraTarget(null);
+    setMoreSheetOpen(false);
     setUser(null);
     setSessionPassword("");
     setUserId("");
@@ -550,11 +591,18 @@ export default function App() {
 
   const allowedTabs = ROLE_TABS[user?.role] || ["dashboard"];
   const visibleNav = NAV_ITEMS.filter((item) => allowedTabs.includes(item.id));
+  const primaryTabs = visibleNav.filter((i) => i.group === "primary");
+  const secondaryTabs = visibleNav.filter((i) => i.group !== "primary");
+  const isSecondaryActive = secondaryTabs.some((t) => t.id === activeTab);
 
   const selectTab = (id) => {
-    if (!allowedTabs.includes(id)) { notify("Access restricted to Control Room."); return; }
+    if (!allowedTabs.includes(id)) {
+      notify("Access restricted to Control Room.");
+      return;
+    }
     setActiveTab(id);
-    setSidebarOpen(false);
+    setMoreSheetOpen(false);
+    window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
   const appendPhotosToTarget = (target, incoming, maxPhotos) => {
@@ -563,7 +611,10 @@ export default function App() {
     if (!setter) return;
     setter((prev) => {
       const slots = Math.max(0, maxPhotos - prev.photos.length);
-      if (slots === 0) { notify(`Maximum ${maxPhotos} photos allowed`); return prev; }
+      if (slots === 0) {
+        notify(`Max ${maxPhotos} photos allowed`);
+        return prev;
+      }
       return { ...prev, photos: [...prev.photos, ...incoming.slice(0, slots)] };
     });
   };
@@ -571,29 +622,38 @@ export default function App() {
   const handleLiveCapture = (photo) => {
     const maxMap = { entry: 6, exit: 6, inspection: 10 };
     appendPhotosToTarget(cameraTarget, [photo], maxMap[cameraTarget] || 10);
-    notify("Live photo captured");
+    notify("Photo captured");
   };
 
   const addControlAuth = async (e) => {
     e.preventDefault();
     if (user?.role !== "CONTROL_ROOM") return;
     const item = {
-      id: Date.now(), date: todayDate(), time: nowTime(),
-      truckNo: ctrlForm.truckNo.trim().toUpperCase(), action: ctrlForm.action,
-      allowedBy: ctrlForm.allowedBy.trim() || user.name, status: "Pending",
+      id: Date.now(),
+      date: todayDate(),
+      time: nowTime(),
+      truckNo: ctrlForm.truckNo.trim().toUpperCase(),
+      action: ctrlForm.action,
+      allowedBy: ctrlForm.allowedBy.trim() || user.name,
+      status: "Pending",
     };
     setControlQueue((prev) => [item, ...prev]);
     setCtrlForm({ truckNo: "", action: "Allow Entry", allowedBy: "" });
-    notify(`Control Room authorized ${item.truckNo} (${item.action})`);
-    await pushRecord("controlAuth", item);
+
+    const res = await pushRecord("controlAuth", item);
+    if (res?.pushResult?.ok === false) {
+      notify(`Saved queue for ${item.truckNo} (push warning: ${res.pushResult.error})`);
+    } else {
+      notify(`Authorized & notified: ${item.truckNo} (${item.action})`);
+    }
   };
 
   const applyQueueToForm = (item) => {
     if (item.action === "Allow Entry") {
-      setEntryForm((f) => ({ ...f, truckNo: item.truckNo }));
+      setEntryForm((f) => ({ ...f, truckNo: item.truckNo, inTime: nowTimeShort() }));
       selectTab("truck-entry");
     } else {
-      setExitForm((f) => ({ ...f, truckNo: item.truckNo }));
+      setExitForm((f) => ({ ...f, truckNo: item.truckNo, exitTime: nowTimeShort() }));
       selectTab("truck-exit");
     }
   };
@@ -610,23 +670,32 @@ export default function App() {
     const truckNo = entryForm.truckNo.trim().toUpperCase();
     const dieselQty = entryForm.isReefer ? Number(entryForm.reeferDieselQty || 0) : 0;
     const record = {
-      id: Date.now(), date: todayDate(), inTime: nowTime(), truckNo,
+      id: Date.now(),
+      date: todayDate(),
+      inTime: formatTimeForSave(entryForm.inTime),
+      truckNo,
       trailerNo: entryForm.trailerNo.trim().toUpperCase(),
       trailerRtaNo: entryForm.trailerRtaNo.trim().toUpperCase(),
       driverCode: entryForm.driverCode.trim().toUpperCase(),
-      department: entryForm.department, isReefer: entryForm.isReefer,
+      department: entryForm.department,
+      isReefer: entryForm.isReefer,
       dieselType: entryForm.isReefer ? "Reefer Trailer" : entryForm.department === "DOMESTIC" ? "Domestic Truck" : "None",
-      reeferDieselQty: dieselQty, damageRemark: entryForm.damageRemark.trim(),
-      loadStatus: entryForm.loadStatus, sealNo: entryForm.sealNo.trim(),
-      photos: entryForm.photos, photoLinks: "", officer: user.id,
+      reeferDieselQty: dieselQty,
+      damageRemark: entryForm.damageRemark.trim(),
+      loadStatus: entryForm.loadStatus,
+      sealNo: entryForm.sealNo.trim(),
+      photos: entryForm.photos,
+      photoLinks: "",
+      officer: user.id,
     };
     setEntries((prev) => [record, ...prev]);
     await markQueueDone(truckNo, "Allow Entry");
     setEntryForm({
+      inTime: nowTimeShort(),
       truckNo: "", trailerNo: "", trailerRtaNo: "", driverCode: "", department: "GCC",
       isReefer: false, reeferDieselQty: "", damageRemark: "", loadStatus: "Loaded", sealNo: "", photos: [],
     });
-    notify(`Entry saved for ${truckNo}`);
+    notify(`Entry saved: ${truckNo}`);
     const res = await pushRecord("truckEntry", record);
     if (res?.photoLinks) {
       setEntries((prev) => prev.map((r) => (r.id === record.id ? { ...r, photoLinks: res.photoLinks } : r)));
@@ -637,20 +706,29 @@ export default function App() {
     e.preventDefault();
     const truckNo = exitForm.truckNo.trim().toUpperCase();
     const record = {
-      id: Date.now(), date: todayDate(), exitTime: nowTime(), truckNo,
+      id: Date.now(),
+      date: todayDate(),
+      exitTime: formatTimeForSave(exitForm.exitTime),
+      truckNo,
       trailerNo: exitForm.trailerNo.trim().toUpperCase(),
       trailerRtaNo: exitForm.trailerRtaNo.trim().toUpperCase(),
       driverCode: exitForm.driverCode.trim().toUpperCase(),
-      department: exitForm.department, loadStatus: exitForm.loadStatus, sealNo: exitForm.sealNo.trim(),
-      damageRemark: exitForm.damageRemark.trim(), photos: exitForm.photos, photoLinks: "", officer: user.id,
+      department: exitForm.department,
+      loadStatus: exitForm.loadStatus,
+      sealNo: exitForm.sealNo.trim(),
+      damageRemark: exitForm.damageRemark.trim(),
+      photos: exitForm.photos,
+      photoLinks: "",
+      officer: user.id,
     };
     setExits((prev) => [record, ...prev]);
     await markQueueDone(truckNo, "Allow Exit");
     setExitForm({
+      exitTime: nowTimeShort(),
       truckNo: "", trailerNo: "", trailerRtaNo: "", driverCode: "", department: "GCC",
       loadStatus: "Loaded", sealNo: "", damageRemark: "", photos: [],
     });
-    notify(`Exit saved for ${truckNo}`);
+    notify(`Exit saved: ${truckNo}`);
     const res = await pushRecord("truckExit", record);
     if (res?.photoLinks) {
       setExits((prev) => prev.map((r) => (r.id === record.id ? { ...r, photoLinks: res.photoLinks } : r)));
@@ -659,46 +737,83 @@ export default function App() {
 
   const submitStaffIn = async (e) => {
     e.preventDefault();
-    const record = { id: Date.now(), date: todayDate(), vehicleNo: staffForm.vehicleNo.trim().toUpperCase(), staffName: staffForm.staffName.trim(), staffCode: staffForm.staffCode.trim().toUpperCase(), inTime: nowTime(), outTime: "", remark: staffForm.remark.trim(), officer: user.id };
+    const record = {
+      id: Date.now(),
+      date: todayDate(),
+      vehicleNo: staffForm.vehicleNo.trim().toUpperCase(),
+      staffName: staffForm.staffName.trim(),
+      staffCode: "",
+      inTime: formatTimeForSave(staffForm.inTime),
+      outTime: "",
+      remark: staffForm.remark.trim(),
+      officer: user.id,
+    };
     setStaffLogs((prev) => [record, ...prev]);
-    setStaffForm({ vehicleNo: "", staffName: "", staffCode: "", remark: "" });
-    notify(`Staff IN logged: ${record.vehicleNo}`);
+    setStaffForm({ inTime: nowTimeShort(), vehicleNo: "", staffName: "", remark: "" });
+    notify(`Staff IN: ${record.vehicleNo}`);
     await pushRecord("staffIn", record);
   };
 
   const markStaffOut = async (id) => {
-    const outTime = nowTime();
+    const outTime = formatTimeForSave(staffOutTimes[id] || nowTimeShort());
     setStaffLogs((prev) => prev.map((s) => (s.id === id ? { ...s, outTime } : s)));
-    notify("Staff OUT time recorded");
+    setStaffOutTimes((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    notify("Staff OUT saved");
     await pushRecord("staffOut", { id, outTime });
   };
 
   const submitVisitorIn = async (e) => {
     e.preventDefault();
-    const record = { id: Date.now(), date: todayDate(), vehicleNo: visitorForm.vehicleNo.trim().toUpperCase(), name: visitorForm.name.trim(), purpose: visitorForm.purpose.trim(), allowedBy: visitorForm.allowedBy.trim(), inTime: nowTime(), exitTime: "", officer: user.id };
+    const record = {
+      id: Date.now(),
+      date: todayDate(),
+      vehicleNo: visitorForm.vehicleNo.trim().toUpperCase(),
+      name: visitorForm.name.trim(),
+      purpose: visitorForm.purpose.trim(),
+      allowedBy: visitorForm.allowedBy.trim(),
+      inTime: formatTimeForSave(visitorForm.inTime),
+      exitTime: "",
+      officer: user.id,
+    };
     setVisitors((prev) => [record, ...prev]);
-    setVisitorForm({ vehicleNo: "", name: "", purpose: "", allowedBy: "" });
-    notify(`Visitor IN logged: ${record.name}`);
+    setVisitorForm({ inTime: nowTimeShort(), vehicleNo: "", name: "", purpose: "", allowedBy: "" });
+    notify(`Visitor IN: ${record.name}`);
     await pushRecord("visitorIn", record);
   };
 
   const markVisitorOut = async (id) => {
-    const exitTime = nowTime();
+    const exitTime = formatTimeForSave(visitorOutTimes[id] || nowTimeShort());
     setVisitors((prev) => prev.map((v) => (v.id === id ? { ...v, exitTime } : v)));
-    notify("Visitor EXIT time recorded");
+    setVisitorOutTimes((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    notify("Visitor EXIT saved");
     await pushRecord("visitorOut", { id, exitTime });
   };
 
   const submitInspection = async (e) => {
     e.preventDefault();
     const record = {
-      id: Date.now(), date: todayDate(), time: nowTime(), customer: inspForm.customer.trim(),
-      truckNo: inspForm.truckNo.trim().toUpperCase(), trailerNo: inspForm.trailerNo.trim().toUpperCase(),
-      status: inspForm.status, rejectReason: inspForm.status === "Reject" ? inspForm.rejectReason.trim() : "",
-      photos: inspForm.photos, photoLinks: "", officer: user.id,
+      id: Date.now(),
+      date: todayDate(),
+      time: formatTimeForSave(inspForm.time),
+      customer: inspForm.customer.trim(),
+      truckNo: inspForm.truckNo.trim().toUpperCase(),
+      trailerNo: inspForm.trailerNo.trim().toUpperCase(),
+      status: inspForm.status,
+      rejectReason: inspForm.status === "Reject" ? inspForm.rejectReason.trim() : "",
+      photos: inspForm.photos,
+      photoLinks: "",
+      officer: user.id,
     };
     setInspections((prev) => [record, ...prev]);
-    setInspForm({ customer: "", truckNo: "", trailerNo: "", status: "Pass", rejectReason: "", photos: [] });
+    setInspForm({ time: nowTimeShort(), customer: "", truckNo: "", trailerNo: "", status: "Pass", rejectReason: "", photos: [] });
     notify(`Inspection saved (${record.status})`);
     const res = await pushRecord("inspection", record);
     if (res?.photoLinks) {
@@ -714,7 +829,6 @@ export default function App() {
   const pendingQueue = controlQueue.filter((q) => q.status === "Pending");
 
   const dayReeferDiesel = dayEntries.reduce((sum, r) => sum + Number(r.reeferDieselQty || 0), 0);
-  const dayDomesticCount = dayEntries.filter((r) => r.department === "DOMESTIC").length;
   const dayPassCount = dayInsp.filter((i) => i.status === "Pass").length;
   const dayRejectCount = dayInsp.filter((i) => i.status === "Reject").length;
 
@@ -725,11 +839,11 @@ export default function App() {
   }));
 
   const recentActivity = [
-    ...dayEntries.map((r) => ({ id: `in-${r.id}`, time: r.inTime, type: "Entry", cls: "type-entry", ref: r.truckNo, detail: `${r.department} • ${r.loadStatus}${r.trailerRtaNo ? ` • RTA: ${r.trailerRtaNo}` : ""}${r.isReefer ? ` • Reefer ${r.reeferDieselQty}L` : ""}`, officer: r.officer })),
-    ...dayExits.map((r) => ({ id: `out-${r.id}`, time: r.exitTime, type: "Exit", cls: "type-exit", ref: r.truckNo, detail: `${r.department} • ${r.loadStatus}${r.trailerRtaNo ? ` • RTA: ${r.trailerRtaNo}` : ""} • Seal: ${r.sealNo || "-"}`, officer: r.officer })),
-    ...dayStaff.map((s) => ({ id: `st-${s.id}`, time: s.inTime, type: "Staff", cls: "type-staff", ref: s.vehicleNo, detail: `${s.staffName} (${s.outTime ? `Out ${s.outTime}` : "Inside"})`, officer: s.officer })),
-    ...dayVisitors.map((v) => ({ id: `vi-${v.id}`, time: v.inTime, type: "Visitor", cls: "type-visitor", ref: v.vehicleNo || v.name, detail: `${v.purpose} (${v.exitTime ? `Out ${v.exitTime}` : "Inside"})`, officer: v.officer })),
-    ...dayInsp.map((i) => ({ id: `insp-${i.id}`, time: i.time, type: "Inspection", cls: "type-insp", ref: i.truckNo, detail: `${i.customer} • ${i.status} • ${i.photos?.length || parsePhotoLinks(i.photoLinks).length || 0} photos`, officer: i.officer })),
+    ...dayEntries.map((r) => ({ id: `in-${r.id}`, time: r.inTime, type: "Entry", cls: "type-entry", ref: r.truckNo, detail: `${r.department} • ${r.loadStatus}${r.trailerNo ? ` • Tr ${r.trailerNo}` : ""}${r.trailerRtaNo ? ` • RTA ${r.trailerRtaNo}` : ""}${r.isReefer ? ` • ${r.reeferDieselQty} Gal` : ""}` })),
+    ...dayExits.map((r) => ({ id: `out-${r.id}`, time: r.exitTime, type: "Exit", cls: "type-exit", ref: r.truckNo, detail: `${r.department} • ${r.loadStatus}${r.trailerNo ? ` • Tr ${r.trailerNo}` : ""}${r.trailerRtaNo ? ` • RTA ${r.trailerRtaNo}` : ""} • Seal ${r.sealNo || "-"}` })),
+    ...dayStaff.map((s) => ({ id: `st-${s.id}`, time: s.inTime, type: "Staff", cls: "type-staff", ref: s.vehicleNo, detail: `${s.staffName} (${s.outTime ? `Out ${s.outTime}` : "Inside"})` })),
+    ...dayVisitors.map((v) => ({ id: `vi-${v.id}`, time: v.inTime, type: "Visitor", cls: "type-visitor", ref: v.vehicleNo || v.name, detail: `${v.purpose} (${v.exitTime ? `Out ${v.exitTime}` : "Inside"})` })),
+    ...dayInsp.map((i) => ({ id: `insp-${i.id}`, time: i.time, type: "Insp", cls: "type-insp", ref: i.truckNo, detail: `${i.customer} • ${i.status}` })),
   ].sort((a, b) => (b.time || "").localeCompare(a.time || "")).slice(0, 10);
 
   const normalizedQuery = searchQuery.trim().toUpperCase();
@@ -738,9 +852,9 @@ export default function App() {
   const matchedInspections = normalizedQuery ? inspections.filter((i) => String(i.truckNo || "").toUpperCase().includes(normalizedQuery)) : [];
 
   const cameraMeta = {
-    entry: { title: "Truck Entry — Damage / Temperature Photo", max: 6, count: entryForm.photos.length },
-    exit: { title: "Truck Exit — Seal & Temperature Photo", max: 6, count: exitForm.photos.length },
-    inspection: { title: "Daily Inspection — Live Photo (Max 10)", max: 10, count: inspForm.photos.length },
+    entry: { title: "Entry Photo", max: 6, count: entryForm.photos.length },
+    exit: { title: "Exit Photo", max: 6, count: exitForm.photos.length },
+    inspection: { title: "Inspection Photo (Max 10)", max: 10, count: inspForm.photos.length },
   }[cameraTarget];
 
   return (
@@ -751,714 +865,672 @@ export default function App() {
             <div className="brand-header">
               <div className="app-icon">🛡️</div>
               <h1>DWC Main Gate</h1>
-              <p className="dept-label">Allied Security Department</p>
-              <p className="sub-label">{syncStatus} • Logistics & Fleet Gate Control</p>
+              <p className="dept-label">Allied Transport Security Department</p>
+              <p className="sub-label">{syncStatus} • Mobile Gate Control</p>
             </div>
             <form onSubmit={handleLogin}>
               <div className="form-group">
                 <label>Officer / User ID</label>
-                <input type="text" placeholder="SEC001 (Gate) or CTRL01 (Control Room)" value={userId} onChange={(e) => setUserId(e.target.value)} required />
+                <input type="text" value={userId} onChange={(e) => setUserId(e.target.value)} required />
               </div>
               <div className="form-group">
                 <label>Password</label>
-                <input type="password" placeholder="••••••••" value={password} onChange={(e) => setPassword(e.target.value)} required />
+                <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required />
               </div>
               {loginError && <p className="error-text">{loginError}</p>}
               <button type="submit" className="btn-primary" disabled={authBusy}>{authBusy ? "Signing in..." : "Sign In"}</button>
             </form>
             <div className="login-footer">
-              <span>{isGoogleBackendConfigured() ? "Google Users Tab Active" : "Demo: SEC001 / CTRL01 (1234)"}</span>
-              <button className="icon-btn" onClick={() => setDarkMode(!darkMode)}>{darkMode ? "☀️ Light" : "🌙 Dark"}</button>
+              <span>{isGoogleBackendConfigured() ? "Google Sync Active" : "Local Mode"}</span>
+              <button className="icon-btn" onClick={() => setDarkMode(!darkMode)}>{darkMode ? "☀️" : "🌙"}</button>
             </div>
           </div>
         </div>
       ) : (
-        <>
-          <header className="topbar">
-            <div className="topbar-left">
-              <button className="menu-toggle" onClick={() => setSidebarOpen(!sidebarOpen)}>☰</button>
-              <div className="topbar-logo">🛡️</div>
-              <div className="topbar-title">
-                <h2>DWC Main Gate</h2>
-                <span>Allied Security Department • {syncStatus}</span>
+        <div className="mobile-shell">
+          <header className="app-bar no-print">
+            <div className="app-bar-left">
+              <div className="app-bar-logo">🛡️</div>
+              <div className="app-bar-title">
+                <h2>DWC Gate</h2>
+                <span><i className={`dot ${syncStatus === "Synced" ? "dot-ok" : "dot-warn"}`} /> {syncStatus} • {clock.slice(0, 5)}</span>
               </div>
             </div>
-            <div className="topbar-right">
-              <div className="clock-badge">🕒 {clock}</div>
-              <button className="icon-btn" onClick={() => runSync(user.role)} title="Sync Now">🔄</button>
-              <button className="icon-btn" onClick={() => setDarkMode(!darkMode)}>{darkMode ? "☀️" : "🌙"}</button>
-              <div style={{ textAlign: "right", fontSize: "12px" }}>
-                <strong>{user.name}</strong>
-                <div style={{ color: "var(--text-secondary)", fontSize: "10px" }}>{user.role}</div>
-              </div>
-              <button className="btn-logout" onClick={handleLogout}>Logout</button>
+            <div className="app-bar-right">
+              <button className="icon-btn" onClick={() => runSync(user.role)} aria-label="Sync">🔄</button>
+              <button className="icon-btn" onClick={() => setDarkMode(!darkMode)} aria-label="Theme">{darkMode ? "☀️" : "🌙"}</button>
             </div>
           </header>
 
-          <div className="main-layout">
-            <aside className={`sidebar ${sidebarOpen ? "open" : ""}`}>
-              {visibleNav.filter((i) => i.group === "main").map((item) => (
-                <button key={item.id} className={`nav-item ${activeTab === item.id ? "active" : ""}`} onClick={() => selectTab(item.id)}><span>{item.icon}</span> {item.label}</button>
-              ))}
-              <div className="nav-label">Gate Operations</div>
-              {visibleNav.filter((i) => i.group === "ops").map((item) => (
-                <button key={item.id} className={`nav-item ${activeTab === item.id ? "active" : ""}`} onClick={() => selectTab(item.id)}><span>{item.icon}</span> {item.label}</button>
-              ))}
-              {visibleNav.some((i) => i.group === "records") && (
-                <>
-                  <div className="nav-label">Control Room Records</div>
-                  {visibleNav.filter((i) => i.group === "records").map((item) => (
-                    <button key={item.id} className={`nav-item ${activeTab === item.id ? "active" : ""}`} onClick={() => selectTab(item.id)}><span>{item.icon}</span> {item.label}</button>
-                  ))}
-                </>
-              )}
-            </aside>
+          <main className="app-content">
+            {activeTab === "dashboard" && (
+              <>
+                <div className="section-head">
+                  <div>
+                    <h2>Daily Status</h2>
+                    <p className="muted-sm">{user.name} • {user.role}</p>
+                  </div>
+                  <input type="date" className="date-input-sm" value={dashDate} onChange={(e) => setDashDate(e.target.value)} />
+                </div>
 
-            <main className="content-area">
-              {activeTab === "dashboard" && (
-                <>
-                  <div className="page-header">
-                    <div>
-                      <h2>Daily Gate Status</h2>
-                      <p style={{ fontSize: "12px", color: "var(--text-secondary)" }}>Allied Security Department — Live Overview ({user.role})</p>
-                    </div>
-                    <div className="filter-row">
-                      <input type="date" className="date-input" value={dashDate} onChange={(e) => setDashDate(e.target.value)} />
-                      <span className="status-pill">● Gate Active</span>
+                {pendingQueue.length > 0 && (
+                  <div className="alert-banner">
+                    <div className="alert-banner-title">📡 Pending Control Approvals ({pendingQueue.length})</div>
+                    <div className="chip-scroll">
+                      {pendingQueue.map((q) => (
+                        <button key={q.id} type="button" className="queue-chip" onClick={() => applyQueueToForm(q)}>
+                          {q.truckNo} • {q.action} →
+                        </button>
+                      ))}
                     </div>
                   </div>
-                  {pendingQueue.length > 0 && (
-                    <div className="alert-banner">
-                      <div className="alert-banner-title">📡 Control Room Pending Approvals ({pendingQueue.length})</div>
-                      <div className="queue-banner" style={{ marginBottom: 0 }}>
-                        {pendingQueue.map((q) => (
-                          <button key={q.id} type="button" className="queue-chip" onClick={() => applyQueueToForm(q)}>
-                            {q.truckNo} — {q.action} (by {q.allowedBy}) →
-                          </button>
-                        ))}
+                )}
+
+                <div className="stats-grid">
+                  <div className="stat-card"><span>Entries</span><h3>{dayEntries.length}</h3></div>
+                  <div className="stat-card"><span>Exits</span><h3>{dayExits.length}</h3></div>
+                  <div className="stat-card"><span>Pending</span><h3>{pendingQueue.length}</h3></div>
+                  <div className="stat-card"><span>Reefer Diesel</span><h3>{dayReeferDiesel} <small>Gal</small></h3></div>
+                  <div className="stat-card"><span>Staff Inside</span><h3>{staffLogs.filter((s) => !s.outTime).length}</h3></div>
+                  <div className="stat-card"><span>Insp. P / R</span><h3><span className="txt-ok">{dayPassCount}</span> / <span className="txt-err">{dayRejectCount}</span></h3></div>
+                </div>
+
+                <div className="card-panel">
+                  <h3>Department Movements</h3>
+                  <div className="dept-grid">
+                    {deptStats.map((d) => (
+                      <div className="dept-card" key={d.dept}>
+                        <div className="dept-name">{d.dept}</div>
+                        <div className="dept-count">{d.inCount + d.outCount}</div>
+                        <div className="dept-sub">IN {d.inCount} • OUT {d.outCount}</div>
                       </div>
-                    </div>
-                  )}
-                  <div className="stats-grid">
-                    <div className="stat-card"><span>Truck Entries</span><h3>{dayEntries.length}</h3></div>
-                    <div className="stat-card"><span>Truck Exits</span><h3>{dayExits.length}</h3></div>
-                    <div className="stat-card"><span>Pending Approvals</span><h3>{pendingQueue.length}</h3></div>
-                    <div className="stat-card"><span>Reefer Diesel (L)</span><h3>{dayReeferDiesel}</h3></div>
-                    <div className="stat-card"><span>Domestic Trucks</span><h3>{dayDomesticCount}</h3></div>
-                    <div className="stat-card"><span>Staff / Visitors Inside</span><h3>{staffLogs.filter((s) => !s.outTime).length} / {visitors.filter((v) => !v.exitTime).length}</h3></div>
-                    <div className="stat-card"><span>Inspections (Pass / Reject)</span><h3><span style={{ color: "var(--success)" }}>{dayPassCount}</span> / <span style={{ color: "var(--danger)" }}>{dayRejectCount}</span></h3></div>
+                    ))}
                   </div>
-                  <div className="dash-section-grid">
-                    <div className="card-panel">
-                      <h3>Department Movements ({dashDate})</h3>
-                      <div className="dept-grid">
-                        {deptStats.map((d) => (
-                          <div className="dept-card" key={d.dept}>
-                            <div className="dept-name">{d.dept}</div>
-                            <div className="dept-count">{d.inCount + d.outCount}</div>
-                            <div className="dept-sub">IN: <b>{d.inCount}</b> | OUT: <b>{d.outCount}</b></div>
+                </div>
+
+                <div className="card-panel">
+                  <h3>Recent Activity</h3>
+                  {recentActivity.length === 0 ? (
+                    <p className="muted-sm">No records for {dashDate} yet.</p>
+                  ) : (
+                    <div className="activity-list">
+                      {recentActivity.map((item) => (
+                        <div className="activity-row" key={item.id}>
+                          <div className="activity-left">
+                            <span className={`type-pill ${item.cls}`}>{item.type}</span>
+                            <div>
+                              <strong>{item.ref}</strong>
+                              <p className="muted-sm">{item.detail}</p>
+                            </div>
                           </div>
-                        ))}
-                      </div>
-                    </div>
-                    <div className="card-panel">
-                      <h3>Quick Actions</h3>
-                      <div className="quick-grid">
-                        <button className="quick-btn" onClick={() => selectTab("truck-entry")}>🚚 Truck Entry</button>
-                        <button className="quick-btn" onClick={() => selectTab("truck-exit")}>↗️ Truck Exit</button>
-                        <button className="quick-btn" onClick={() => selectTab("staff")}>🚗 Staff Log</button>
-                        <button className="quick-btn" onClick={() => selectTab("inspection")}>📋 Inspection</button>
-                        {user.role === "CONTROL_ROOM" && (
-                          <>
-                            <button className="quick-btn" onClick={() => selectTab("search")}>🔍 Truck Search</button>
-                            <button className="quick-btn" onClick={() => selectTab("reports")}>📄 Daily Reports</button>
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                  <div className="card-panel" style={{ marginTop: "20px" }}>
-                    <h3>Recent Gate Activity (Latest 10)</h3>
-                    {recentActivity.length === 0 ? (
-                      <p style={{ fontSize: "13px", color: "var(--text-secondary)", marginTop: "10px" }}>No records logged for {dashDate} yet.</p>
-                    ) : (
-                      <div className="table-wrap">
-                        <table className="data-table">
-                          <thead><tr><th>Time</th><th>Type</th><th>Truck / Vehicle</th><th>Details</th><th>Officer</th></tr></thead>
-                          <tbody>
-                            {recentActivity.map((item) => (
-                              <tr key={item.id}>
-                                <td style={{ fontFamily: "monospace" }}>{item.time}</td>
-                                <td><span className={`type-pill ${item.cls}`}>{item.type}</span></td>
-                                <td><strong>{item.ref}</strong></td>
-                                <td>{item.detail}</td>
-                                <td>{item.officer}</td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
-                  </div>
-                </>
-              )}
-
-              {activeTab === "control-room" && (
-                <div className="card-panel">
-                  <h2 style={{ marginBottom: "10px" }}>Control Room Authorization</h2>
-                  {user.role === "CONTROL_ROOM" ? (
-                    <form onSubmit={addControlAuth} className="form-grid">
-                      <div className="form-group"><label>Truck Number</label><input value={ctrlForm.truckNo} onChange={(e) => setCtrlForm({ ...ctrlForm, truckNo: e.target.value })} placeholder="e.g. DXB-48291" required /></div>
-                      <div className="form-group"><label>Permission</label><select value={ctrlForm.action} onChange={(e) => setCtrlForm({ ...ctrlForm, action: e.target.value })}><option value="Allow Entry">Allow to Enter</option><option value="Allow Exit">Allow to Exit</option></select></div>
-                      <div className="form-group"><label>Authorized By (Control Room)</label><input value={ctrlForm.allowedBy} onChange={(e) => setCtrlForm({ ...ctrlForm, allowedBy: e.target.value })} placeholder="Operator Name" /></div>
-                      <div className="form-group" style={{ alignSelf: "end" }}><button type="submit" className="btn-primary">Send to Main Gate</button></div>
-                    </form>
-                  ) : (
-                    <p style={{ fontSize: "12px", color: "var(--text-secondary)", marginBottom: "12px" }}>View-only queue for Gate Officers. Click a pending truck to fill the Gate form.</p>
-                  )}
-                  <div className="table-wrap">
-                    <table className="data-table">
-                      <thead><tr><th>Time</th><th>Truck No</th><th>Action</th><th>Allowed By</th><th>Status</th><th>Gate Action</th></tr></thead>
-                      <tbody>
-                        {controlQueue.map((q) => (
-                          <tr key={q.id}>
-                            <td>{q.time}</td><td><strong>{q.truckNo}</strong></td><td>{q.action}</td><td>{q.allowedBy}</td>
-                            <td><span className={`badge ${q.status === "Done" ? "badge-done" : "badge-pending"}`}>{q.status}</span></td>
-                            <td>{q.status === "Pending" && <button className="btn-success" onClick={() => applyQueueToForm(q)}>Use in Gate Form</button>}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                  {user.role === "CONTROL_ROOM" && (
-                    <BroadcastAlert user={{ id: user.id, password: sessionPassword }} />
-                  )}
-                </div>
-              )}
-
-              {activeTab === "truck-entry" && (
-                <div className="card-panel">
-                  <h2 style={{ marginBottom: "10px" }}>Truck Entry Process</h2>
-                  {controlQueue.some((q) => q.status === "Pending" && q.action === "Allow Entry") && (
-                    <div className="queue-banner">
-                      {controlQueue.filter((q) => q.status === "Pending" && q.action === "Allow Entry").map((q) => (
-                        <button key={q.id} type="button" className="queue-chip" onClick={() => applyQueueToForm(q)}>📡 Control Room Approved: {q.truckNo} (Click to fill)</button>
-                      ))}
-                    </div>
-                  )}
-                  <form onSubmit={submitEntry} className="form-grid">
-                    <div className="form-group"><label>In Time (Auto)</label><div className="auto-time-box">{clock}</div></div>
-                    <div className="form-group"><label>Truck Number</label><input value={entryForm.truckNo} onChange={(e) => setEntryForm({ ...entryForm, truckNo: e.target.value })} required /></div>
-                    <div className="form-group"><label>Trailer Number</label><input value={entryForm.trailerNo} onChange={(e) => setEntryForm({ ...entryForm, trailerNo: e.target.value })} /></div>
-                    <div className="form-group"><label>Trailer RTA Number</label><input value={entryForm.trailerRtaNo} onChange={(e) => setEntryForm({ ...entryForm, trailerRtaNo: e.target.value })} placeholder="e.g. RTA-TR-55412" /></div>
-                    <div className="form-group"><label>Driver Code Number</label><input value={entryForm.driverCode} onChange={(e) => setEntryForm({ ...entryForm, driverCode: e.target.value })} required /></div>
-                    <div className="form-group"><label>Department</label><select value={entryForm.department} onChange={(e) => setEntryForm({ ...entryForm, department: e.target.value })}>{DEPARTMENTS.map((d) => <option key={d} value={d}>{d}</option>)}</select></div>
-                    <div className="form-group"><label>Loaded / Empty</label><select value={entryForm.loadStatus} onChange={(e) => setEntryForm({ ...entryForm, loadStatus: e.target.value })}><option value="Loaded">Loaded</option><option value="Empty">Empty</option></select></div>
-                    <div className="form-group"><label>Seal Number</label><input value={entryForm.sealNo} onChange={(e) => setEntryForm({ ...entryForm, sealNo: e.target.value })} /></div>
-                    <div className="form-group form-group-full">
-                      <label style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                        <input type="checkbox" style={{ width: "auto" }} checked={entryForm.isReefer} onChange={(e) => setEntryForm({ ...entryForm, isReefer: e.target.checked })} />
-                        Trailer is Reefer (Add to Reefer Diesel Report)
-                      </label>
-                    </div>
-                    {entryForm.isReefer && (
-                      <div className="form-group"><label>Trailer Diesel Quantity (Liters)</label><input type="number" min="0" value={entryForm.reeferDieselQty} onChange={(e) => setEntryForm({ ...entryForm, reeferDieselQty: e.target.value })} required /></div>
-                    )}
-                    <div className="form-group form-group-full"><label>Damage or Remark</label><textarea rows="2" value={entryForm.damageRemark} onChange={(e) => setEntryForm({ ...entryForm, damageRemark: e.target.value })} /></div>
-                    <PhotoField label="Damage / Temperature Photos" photos={entryForm.photos} maxPhotos={6} onOpenCamera={() => setCameraTarget("entry")} onAddPhotos={async (files) => appendPhotosToTarget("entry", await readFilesCompressed(files, 6 - entryForm.photos.length), 6)} onRemovePhoto={(idx) => setEntryForm((f) => ({ ...f, photos: f.photos.filter((_, i) => i !== idx) }))} />
-                    <div className="form-group form-group-full"><button type="submit" className="btn-primary">Save Truck Entry</button></div>
-                  </form>
-                </div>
-              )}
-
-              {activeTab === "truck-exit" && (
-                <div className="card-panel">
-                  <h2 style={{ marginBottom: "10px" }}>Truck Exit Process</h2>
-                  <form onSubmit={submitExit} className="form-grid">
-                    <div className="form-group"><label>Exit Time (Auto)</label><div className="auto-time-box">{clock}</div></div>
-                    <div className="form-group"><label>Truck Number</label><input value={exitForm.truckNo} onChange={(e) => setExitForm({ ...exitForm, truckNo: e.target.value })} required /></div>
-                    <div className="form-group"><label>Trailer Number</label><input value={exitForm.trailerNo} onChange={(e) => setExitForm({ ...exitForm, trailerNo: e.target.value })} /></div>
-                    <div className="form-group"><label>Trailer RTA Number</label><input value={exitForm.trailerRtaNo} onChange={(e) => setExitForm({ ...exitForm, trailerRtaNo: e.target.value })} placeholder="e.g. RTA-TR-55412" /></div>
-                    <div className="form-group"><label>Driver Code Number</label><input value={exitForm.driverCode} onChange={(e) => setExitForm({ ...exitForm, driverCode: e.target.value })} required /></div>
-                    <div className="form-group"><label>Department</label><select value={exitForm.department} onChange={(e) => setExitForm({ ...exitForm, department: e.target.value })}>{DEPARTMENTS.map((d) => <option key={d} value={d}>{d}</option>)}</select></div>
-                    <div className="form-group"><label>Loaded / Empty</label><select value={exitForm.loadStatus} onChange={(e) => setExitForm({ ...exitForm, loadStatus: e.target.value })}><option value="Loaded">Loaded</option><option value="Empty">Empty</option></select></div>
-                    <div className="form-group"><label>Seal Number</label><input value={exitForm.sealNo} onChange={(e) => setExitForm({ ...exitForm, sealNo: e.target.value })} /></div>
-                    <div className="form-group form-group-full"><label>Damage or Remark</label><textarea rows="2" value={exitForm.damageRemark} onChange={(e) => setExitForm({ ...exitForm, damageRemark: e.target.value })} /></div>
-                    <PhotoField label="Seal & Temperature Photos" photos={exitForm.photos} maxPhotos={6} onOpenCamera={() => setCameraTarget("exit")} onAddPhotos={async (files) => appendPhotosToTarget("exit", await readFilesCompressed(files, 6 - exitForm.photos.length), 6)} onRemovePhoto={(idx) => setExitForm((f) => ({ ...f, photos: f.photos.filter((_, i) => i !== idx) }))} />
-                    <div className="form-group form-group-full"><button type="submit" className="btn-primary">Save Truck Exit</button></div>
-                  </form>
-                </div>
-              )}
-
-              {activeTab === "staff" && (
-                <div className="card-panel">
-                  <h2 style={{ marginBottom: "10px" }}>Staff Vehicle Entry & Exit</h2>
-                  <form onSubmit={submitStaffIn} className="form-grid">
-                    <div className="form-group"><label>Vehicle Number</label><input value={staffForm.vehicleNo} onChange={(e) => setStaffForm({ ...staffForm, vehicleNo: e.target.value })} required /></div>
-                    <div className="form-group"><label>Staff Name</label><input value={staffForm.staffName} onChange={(e) => setStaffForm({ ...staffForm, staffName: e.target.value })} required /></div>
-                    <div className="form-group"><label>Staff Code</label><input value={staffForm.staffCode} onChange={(e) => setStaffForm({ ...staffForm, staffCode: e.target.value })} required /></div>
-                    <div className="form-group"><label>Remark</label><input value={staffForm.remark} onChange={(e) => setStaffForm({ ...staffForm, remark: e.target.value })} /></div>
-                    <div className="form-group form-group-full"><button type="submit" className="btn-primary">Log Staff IN ({clock})</button></div>
-                  </form>
-                  <div className="table-wrap">
-                    <table className="data-table">
-                      <thead><tr><th>Vehicle</th><th>Staff</th><th>Code</th><th>In Time</th><th>Out Time</th><th>Remark</th><th>Action</th></tr></thead>
-                      <tbody>
-                        {staffLogs.map((s) => (
-                          <tr key={s.id}>
-                            <td><strong>{s.vehicleNo}</strong></td><td>{s.staffName}</td><td>{s.staffCode}</td><td>{s.inTime}</td><td>{s.outTime || "Inside"}</td><td>{s.remark}</td>
-                            <td>{!s.outTime && <button className="btn-success" onClick={() => markStaffOut(s.id)}>Mark OUT</button>}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              )}
-
-              {activeTab === "visitors" && (
-                <div className="card-panel">
-                  <h2 style={{ marginBottom: "10px" }}>Visitors Log</h2>
-                  <form onSubmit={submitVisitorIn} className="form-grid">
-                    <div className="form-group"><label>Vehicle Number</label><input value={visitorForm.vehicleNo} onChange={(e) => setVisitorForm({ ...visitorForm, vehicleNo: e.target.value })} /></div>
-                    <div className="form-group"><label>Visitor Name</label><input value={visitorForm.name} onChange={(e) => setVisitorForm({ ...visitorForm, name: e.target.value })} required /></div>
-                    <div className="form-group"><label>Visitor Purpose</label><input value={visitorForm.purpose} onChange={(e) => setVisitorForm({ ...visitorForm, purpose: e.target.value })} required /></div>
-                    <div className="form-group"><label>Allowed By</label><input value={visitorForm.allowedBy} onChange={(e) => setVisitorForm({ ...visitorForm, allowedBy: e.target.value })} required /></div>
-                    <div className="form-group form-group-full"><button type="submit" className="btn-primary">Log Visitor IN ({clock})</button></div>
-                  </form>
-                  <div className="table-wrap">
-                    <table className="data-table">
-                      <thead><tr><th>Vehicle</th><th>Name</th><th>Purpose</th><th>Allowed By</th><th>In Time</th><th>Exit Time</th><th>Action</th></tr></thead>
-                      <tbody>
-                        {visitors.map((v) => (
-                          <tr key={v.id}>
-                            <td>{v.vehicleNo || "-"}</td><td><strong>{v.name}</strong></td><td>{v.purpose}</td><td>{v.allowedBy}</td><td>{v.inTime}</td><td>{v.exitTime || "Inside"}</td>
-                            <td>{!v.exitTime && <button className="btn-success" onClick={() => markVisitorOut(v.id)}>Mark EXIT</button>}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              )}
-
-              {activeTab === "inspection" && (
-                <div className="card-panel">
-                  <h2 style={{ marginBottom: "10px" }}>Daily Inspection (Max 10 Photos)</h2>
-                  <form onSubmit={submitInspection} className="form-grid">
-                    <div className="form-group"><label>Customer</label><input value={inspForm.customer} onChange={(e) => setInspForm({ ...inspForm, customer: e.target.value })} required /></div>
-                    <div className="form-group"><label>Truck Number</label><input value={inspForm.truckNo} onChange={(e) => setInspForm({ ...inspForm, truckNo: e.target.value })} required /></div>
-                    <div className="form-group"><label>Trailer Number</label><input value={inspForm.trailerNo} onChange={(e) => setInspForm({ ...inspForm, trailerNo: e.target.value })} /></div>
-                    <div className="form-group"><label>Status</label><select value={inspForm.status} onChange={(e) => setInspForm({ ...inspForm, status: e.target.value })}><option value="Pass">Pass</option><option value="Reject">Rejected</option></select></div>
-                    {inspForm.status === "Reject" && (
-                      <div className="form-group form-group-full"><label>Reason for Rejection</label><input value={inspForm.rejectReason} onChange={(e) => setInspForm({ ...inspForm, rejectReason: e.target.value })} required /></div>
-                    )}
-                    <PhotoField label="Inspection Photos" photos={inspForm.photos} maxPhotos={10} onOpenCamera={() => setCameraTarget("inspection")} onAddPhotos={async (files) => appendPhotosToTarget("inspection", await readFilesCompressed(files, 10 - inspForm.photos.length), 10)} onRemovePhoto={(idx) => setInspForm((f) => ({ ...f, photos: f.photos.filter((_, i) => i !== idx) }))} />
-                    <div className="form-group form-group-full"><button type="submit" className="btn-primary">Save Inspection</button></div>
-                  </form>
-                </div>
-              )}
-
-              {user.role === "CONTROL_ROOM" && activeTab === "search" && (
-                <div className="card-panel">
-                  <h2>Truck Search (Entry / Exit / Inspection)</h2>
-                  <p style={{ fontSize: "12px", color: "var(--text-secondary)", marginBottom: "12px" }}>Enter a truck number to view all gate records.</p>
-                  <div className="search-bar">
-                    <input value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} placeholder="e.g. DXB-48291" />
-                    {searchQuery && <button type="button" className="btn-secondary" onClick={() => setSearchQuery("")}>Clear</button>}
-                  </div>
-                  {!normalizedQuery ? (
-                    <p style={{ fontSize: "13px", color: "var(--text-secondary)" }}>Type a truck number above to search.</p>
-                  ) : (
-                    <div className="history-grid">
-                      <div className="history-card">
-                        <h4>Entries ({matchedEntries.length})</h4>
-                        {matchedEntries.length === 0 ? <p>No entry records.</p> : matchedEntries.map((r) => {
-                          const links = parsePhotoLinks(r.photoLinks);
-                          return (
-                            <div key={r.id} style={{ padding: "8px 0", borderBottom: "1px solid var(--border-color)" }}>
-                              <div><b>{r.date}</b> @ {r.inTime} — {r.department} ({r.loadStatus})</div>
-                              <div>Trailer: {r.trailerNo || "-"} | RTA: {r.trailerRtaNo || "-"} | Driver: {r.driverCode} | Seal: {r.sealNo || "-"}</div>
-                              <div>Reefer Diesel: {r.reeferDieselQty}L</div>
-                              {links.length > 0 && (
-                                <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginTop: "6px" }}>
-                                  {links.map((url, idx) => <a key={url} href={url} target="_blank" rel="noreferrer">Photo {idx + 1}</a>)}
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                      <div className="history-card">
-                        <h4>Exits ({matchedExits.length})</h4>
-                        {matchedExits.length === 0 ? <p>No exit records.</p> : matchedExits.map((r) => {
-                          const links = parsePhotoLinks(r.photoLinks);
-                          return (
-                            <div key={r.id} style={{ padding: "8px 0", borderBottom: "1px solid var(--border-color)" }}>
-                              <div><b>{r.date}</b> @ {r.exitTime} — {r.department} ({r.loadStatus})</div>
-                              <div>Trailer: {r.trailerNo || "-"} | RTA: {r.trailerRtaNo || "-"} | Driver: {r.driverCode} | Seal: {r.sealNo || "-"}</div>
-                              {r.damageRemark && <div>Remark: {r.damageRemark}</div>}
-                              {links.length > 0 && (
-                                <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginTop: "6px" }}>
-                                  {links.map((url, idx) => <a key={url} href={url} target="_blank" rel="noreferrer">Photo {idx + 1}</a>)}
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                      <div className="history-card">
-                        <h4>Inspections ({matchedInspections.length})</h4>
-                        {matchedInspections.length === 0 ? <p>No inspection records.</p> : matchedInspections.map((i) => {
-                          const links = parsePhotoLinks(i.photoLinks);
-                          return (
-                            <div key={i.id} style={{ padding: "8px 0", borderBottom: "1px solid var(--border-color)" }}>
-                              <div><b>{i.date}</b> @ {i.time} — <span className={`badge ${i.status === "Pass" ? "badge-pass" : "badge-reject"}`}>{i.status}</span></div>
-                              <div>Customer: {i.customer} | Trailer: {i.trailerNo || "-"}</div>
-                              {i.rejectReason && <div>Reason: {i.rejectReason}</div>}
-                              {links.length > 0 && (
-                                <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginTop: "6px" }}>
-                                  {links.map((url, idx) => <a key={url} href={url} target="_blank" rel="noreferrer">Photo {idx + 1}</a>)}
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {user.role === "CONTROL_ROOM" && activeTab === "reports" && (() => {
-                const dayEntriesR = entries.filter((r) => normalizeDate(r.date) === reportDate);
-                const dayExitsR = exits.filter((r) => normalizeDate(r.date) === reportDate);
-                const dayStaffR = staffLogs.filter((s) => normalizeDate(s.date) === reportDate);
-                const dayVisitorsR = visitors.filter((v) => normalizeDate(v.date) === reportDate);
-                const dayReeferR = dayEntriesR.filter(
-                  (r) => r.isReefer || r.dieselType === "Reefer Trailer" || Number(r.reeferDieselQty) > 0
-                );
-                const dayDomesticR = dayEntriesR.filter((r) => r.department === "DOMESTIC");
-                const inspQuery = inspSearchTruck.trim().toUpperCase();
-                const dayInspR = inspections.filter((i) =>
-                  inspQuery ? String(i.truckNo || "").toUpperCase().includes(inspQuery) : normalizeDate(i.date) === reportDate
-                );
-
-                const reportTitle = REPORT_TYPES.find((rt) => rt.id === reportType)?.label || "Daily Report";
-                const totalReeferL = dayReeferR.reduce((sum, r) => sum + Number(r.reeferDieselQty || 0), 0);
-
-                const handleDownloadCsv = () => {
-                  const tag = `${reportType}_${inspQuery && reportType === "inspection" ? inspQuery : reportDate}`;
-                  if (reportType === "entry") {
-                    downloadReportCsv(
-                      tag,
-                      ["Date", "InTime", "TruckNo", "TrailerNo", "TrailerRtaNo", "DriverCode", "Dept", "LoadStatus", "SealNo", "ReeferDieselL", "DamageRemark", "Officer"],
-                      dayEntriesR.map((r) => [r.date, r.inTime, r.truckNo, r.trailerNo, r.trailerRtaNo, r.driverCode, r.department, r.loadStatus, r.sealNo, r.reeferDieselQty, r.damageRemark, r.officer])
-                    );
-                  } else if (reportType === "exit") {
-                    downloadReportCsv(
-                      tag,
-                      ["Date", "ExitTime", "TruckNo", "TrailerNo", "TrailerRtaNo", "DriverCode", "Dept", "LoadStatus", "SealNo", "DamageRemark", "Officer"],
-                      dayExitsR.map((r) => [r.date, r.exitTime, r.truckNo, r.trailerNo, r.trailerRtaNo, r.driverCode, r.department, r.loadStatus, r.sealNo, r.damageRemark, r.officer])
-                    );
-                  } else if (reportType === "staff") {
-                    downloadReportCsv(
-                      tag,
-                      ["Date", "VehicleNo", "StaffName", "StaffCode", "InTime", "OutTime", "Remark"],
-                      dayStaffR.map((s) => [s.date, s.vehicleNo, s.staffName, s.staffCode, s.inTime, s.outTime || "Inside", s.remark])
-                    );
-                  } else if (reportType === "visitor") {
-                    downloadReportCsv(
-                      tag,
-                      ["Date", "VehicleNo", "Name", "Purpose", "AllowedBy", "InTime", "ExitTime"],
-                      dayVisitorsR.map((v) => [v.date, v.vehicleNo, v.name, v.purpose, v.allowedBy, v.inTime, v.exitTime || "Inside"])
-                    );
-                  } else if (reportType === "reefer-diesel") {
-                    downloadReportCsv(
-                      tag,
-                      ["Date", "InTime", "TruckNo", "TrailerNo", "TrailerRtaNo", "Dept", "DieselQtyL"],
-                      dayReeferR.map((r) => [r.date, r.inTime, r.truckNo, r.trailerNo, r.trailerRtaNo, r.department, r.reeferDieselQty])
-                    );
-                  } else if (reportType === "domestic-diesel") {
-                    downloadReportCsv(
-                      tag,
-                      ["Date", "InTime", "TruckNo", "DriverCode", "LoadStatus", "DieselType"],
-                      dayDomesticR.map((r) => [r.date, r.inTime, r.truckNo, r.driverCode, r.loadStatus, r.dieselType || "Domestic Truck"])
-                    );
-                  } else if (reportType === "inspection") {
-                    downloadReportCsv(
-                      tag,
-                      ["Date", "Time", "Customer", "TruckNo", "TrailerNo", "Status", "RejectReason", "PhotoLinks"],
-                      dayInspR.map((i) => [i.date, i.time, i.customer, i.truckNo, i.trailerNo, i.status, i.rejectReason, i.photoLinks])
-                    );
-                  }
-                  notify("CSV Report downloaded");
-                };
-
-                return (
-                  <div className="card-panel">
-                    <div className="page-header no-print">
-                      <div>
-                        <h2>Daily Professional Reports</h2>
-                        <p style={{ fontSize: "12px", color: "var(--text-secondary)" }}>
-                          Complete daily report per date • Truck number search for Inspection
-                        </p>
-                      </div>
-                      <div className="filter-row">
-                        <input
-                          type="date"
-                          className="date-input"
-                          value={reportDate}
-                          onChange={(e) => setReportDate(e.target.value)}
-                          title="Select complete report date"
-                        />
-                        {reportType === "inspection" && (
-                          <input
-                            type="text"
-                            className="date-input"
-                            placeholder="Search Truck No (e.g. DXB-48291)"
-                            value={inspSearchTruck}
-                            onChange={(e) => setInspSearchTruck(e.target.value)}
-                            style={{ minWidth: "200px" }}
-                          />
-                        )}
-                        <label style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "12px", fontWeight: 600 }}>
-                          <input
-                            type="checkbox"
-                            checked={includePhotosInPdf}
-                            onChange={(e) => setIncludePhotosInPdf(e.target.checked)}
-                          />
-                          Photos in PDF
-                        </label>
-                        <button type="button" className="btn-secondary" onClick={handleDownloadCsv}>
-                          📥 Download CSV
-                        </button>
-                        <button type="button" className="btn-primary" style={{ width: "auto" }} onClick={() => window.print()}>
-                          🖨️ Download PDF
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="report-tabs no-print">
-                      {REPORT_TYPES.map((rt) => (
-                        <button
-                          key={rt.id}
-                          type="button"
-                          className={`report-tab-btn ${reportType === rt.id ? "active" : ""}`}
-                          onClick={() => setReportType(rt.id)}
-                        >
-                          {rt.label}
-                        </button>
-                      ))}
-                    </div>
-
-                    <div className="report-header-banner">
-                      <div>
-                        <h3>Allied Security Department</h3>
-                        <p>DWC Main Gate — <b>{reportTitle}</b></p>
-                      </div>
-                      <div style={{ textAlign: "right", fontSize: "12px" }}>
-                        <div>Report Date: <b>{reportType === "inspection" && inspQuery ? `All Dates (Truck: ${inspQuery})` : reportDate}</b></div>
-                        <div>Generated: <b>{todayDate()} {clock}</b> • By: <b>{user.name}</b></div>
-                      </div>
-                    </div>
-
-                    <div className="report-kpi-bar">
-                      {reportType === "entry" && (
-                        <>
-                          <span>Total Entries: <b>{dayEntriesR.length}</b></span>
-                          <span>Loaded: <b>{dayEntriesR.filter((r) => r.loadStatus === "Loaded").length}</b></span>
-                          <span>Empty: <b>{dayEntriesR.filter((r) => r.loadStatus === "Empty").length}</b></span>
-                          <span>Reefer Diesel: <b>{totalReeferL} L</b></span>
-                        </>
-                      )}
-                      {reportType === "exit" && (
-                        <>
-                          <span>Total Exits: <b>{dayExitsR.length}</b></span>
-                          <span>Loaded: <b>{dayExitsR.filter((r) => r.loadStatus === "Loaded").length}</b></span>
-                          <span>Empty: <b>{dayExitsR.filter((r) => r.loadStatus === "Empty").length}</b></span>
-                        </>
-                      )}
-                      {reportType === "staff" && (
-                        <>
-                          <span>Total Staff Vehicles: <b>{dayStaffR.length}</b></span>
-                          <span>Still Inside: <b>{dayStaffR.filter((s) => !s.outTime).length}</b></span>
-                        </>
-                      )}
-                      {reportType === "visitor" && (
-                        <>
-                          <span>Total Visitors: <b>{dayVisitorsR.length}</b></span>
-                          <span>Still Inside: <b>{dayVisitorsR.filter((v) => !v.exitTime).length}</b></span>
-                        </>
-                      )}
-                      {reportType === "reefer-diesel" && (
-                        <>
-                          <span>Reefer Trucks: <b>{dayReeferR.length}</b></span>
-                          <span>Total Diesel Qty: <b>{totalReeferL} L</b></span>
-                        </>
-                      )}
-                      {reportType === "domestic-diesel" && (
-                        <span>Total Domestic Trucks: <b>{dayDomesticR.length}</b></span>
-                      )}
-                      {reportType === "inspection" && (
-                        <>
-                          <span>Total Inspections: <b>{dayInspR.length}</b></span>
-                          <span>Pass: <b style={{ color: "var(--success)" }}>{dayInspR.filter((i) => i.status === "Pass").length}</b></span>
-                          <span>Reject: <b style={{ color: "var(--danger)" }}>{dayInspR.filter((i) => i.status === "Reject").length}</b></span>
-                        </>
-                      )}
-                    </div>
-
-                    {reportType === "entry" && (
-                      <div className="table-wrap">
-                        <table className="data-table">
-                          <thead><tr><th>In Time</th><th>Truck</th><th>Trailer</th><th>Trailer RTA</th><th>Driver</th><th>Dept</th><th>Load</th><th>Seal</th><th>Diesel (L)</th><th>Remark</th></tr></thead>
-                          <tbody>
-                            {dayEntriesR.length === 0 ? <tr><td colSpan="10">No entry records for {reportDate}.</td></tr> : dayEntriesR.map((r) => (
-                              <tr key={r.id}><td>{r.inTime}</td><td><strong>{r.truckNo}</strong></td><td>{r.trailerNo || "-"}</td><td>{r.trailerRtaNo || "-"}</td><td>{r.driverCode}</td><td>{r.department}</td><td>{r.loadStatus}</td><td>{r.sealNo || "-"}</td><td>{r.reeferDieselQty}</td><td>{r.damageRemark || "-"}</td></tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
-
-                    {reportType === "exit" && (
-                      <div className="table-wrap">
-                        <table className="data-table">
-                          <thead><tr><th>Exit Time</th><th>Truck</th><th>Trailer</th><th>Trailer RTA</th><th>Driver</th><th>Dept</th><th>Load</th><th>Seal</th><th>Remark</th></tr></thead>
-                          <tbody>
-                            {dayExitsR.length === 0 ? <tr><td colSpan="9">No exit records for {reportDate}.</td></tr> : dayExitsR.map((r) => (
-                              <tr key={r.id}><td>{r.exitTime}</td><td><strong>{r.truckNo}</strong></td><td>{r.trailerNo || "-"}</td><td>{r.trailerRtaNo || "-"}</td><td>{r.driverCode}</td><td>{r.department}</td><td>{r.loadStatus}</td><td>{r.sealNo || "-"}</td><td>{r.damageRemark || "-"}</td></tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
-
-                    {reportType === "staff" && (
-                      <div className="table-wrap">
-                        <table className="data-table">
-                          <thead><tr><th>Vehicle</th><th>Staff Name</th><th>Code</th><th>In Time</th><th>Out Time</th><th>Remark</th></tr></thead>
-                          <tbody>
-                            {dayStaffR.length === 0 ? <tr><td colSpan="6">No staff vehicle records for {reportDate}.</td></tr> : dayStaffR.map((s) => (
-                              <tr key={s.id}><td><strong>{s.vehicleNo}</strong></td><td>{s.staffName}</td><td>{s.staffCode}</td><td>{s.inTime}</td><td>{s.outTime || "Inside"}</td><td>{s.remark || "-"}</td></tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
-
-                    {reportType === "visitor" && (
-                      <div className="table-wrap">
-                        <table className="data-table">
-                          <thead><tr><th>Vehicle</th><th>Name</th><th>Purpose</th><th>Allowed By</th><th>In Time</th><th>Exit Time</th></tr></thead>
-                          <tbody>
-                            {dayVisitorsR.length === 0 ? <tr><td colSpan="6">No visitor records for {reportDate}.</td></tr> : dayVisitorsR.map((v) => (
-                              <tr key={v.id}><td>{v.vehicleNo || "-"}</td><td><strong>{v.name}</strong></td><td>{v.purpose}</td><td>{v.allowedBy}</td><td>{v.inTime}</td><td>{v.exitTime || "Inside"}</td></tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
-
-                    {reportType === "reefer-diesel" && (
-                      <div className="table-wrap">
-                        <table className="data-table">
-                          <thead><tr><th>In Time</th><th>Truck</th><th>Trailer</th><th>Trailer RTA</th><th>Dept</th><th>Diesel Qty (L)</th></tr></thead>
-                          <tbody>
-                            {dayReeferR.length === 0 ? <tr><td colSpan="6">No reefer diesel records for {reportDate}.</td></tr> : dayReeferR.map((r) => (
-                              <tr key={r.id}><td>{r.inTime}</td><td><strong>{r.truckNo}</strong></td><td>{r.trailerNo || "-"}</td><td>{r.trailerRtaNo || "-"}</td><td>{r.department}</td><td><b>{r.reeferDieselQty} L</b></td></tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
-
-                    {reportType === "domestic-diesel" && (
-                      <div className="table-wrap">
-                        <table className="data-table">
-                          <thead><tr><th>In Time</th><th>Truck</th><th>Driver</th><th>Load</th><th>Diesel Type</th></tr></thead>
-                          <tbody>
-                            {dayDomesticR.length === 0 ? <tr><td colSpan="5">No domestic truck records for {reportDate}.</td></tr> : dayDomesticR.map((r) => (
-                              <tr key={r.id}><td>{r.inTime}</td><td><strong>{r.truckNo}</strong></td><td>{r.driverCode}</td><td>{r.loadStatus}</td><td>{r.dieselType || "Domestic Truck"}</td></tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
-
-                    {reportType === "inspection" && (
-                      <div className="table-wrap">
-                        <table className="data-table">
-                          <thead><tr><th>Date</th><th>Time</th><th>Customer</th><th>Truck</th><th>Trailer</th><th>Status</th><th>Reject Reason</th><th>Photos</th></tr></thead>
-                          <tbody>
-                            {dayInspR.length === 0 ? <tr><td colSpan="8">No inspection records found.</td></tr> : dayInspR.map((i) => {
-                              const links = parsePhotoLinks(i.photoLinks);
-                              return (
-                                <tr key={i.id}>
-                                  <td>{i.date}</td><td>{i.time}</td><td>{i.customer}</td><td><strong>{i.truckNo}</strong></td><td>{i.trailerNo || "-"}</td>
-                                  <td><span className={`badge ${i.status === "Pass" ? "badge-pass" : "badge-reject"}`}>{i.status}</span></td>
-                                  <td>{i.rejectReason || "-"}</td>
-                                  <td>
-                                    {links.length > 0
-                                      ? links.map((url, idx) => <a key={url} href={url} target="_blank" rel="noreferrer" style={{ marginRight: "8px" }}>#{idx + 1}</a>)
-                                      : i.photos?.length || 0}
-                                  </td>
-                                </tr>
-                              );
-                            })}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
-
-                    {includePhotosInPdf && ["entry", "exit", "inspection"].includes(reportType) && (
-                      <div className="pdf-photo-section" style={{ marginTop: "20px" }}>
-                        <h4 style={{ marginBottom: "10px" }}>Attached Gate / Inspection Photos</h4>
-                        <div className="pdf-photo-cards">
-                          {(reportType === "entry" ? dayEntriesR : reportType === "exit" ? dayExitsR : dayInspR).map((rec) => {
-                            const media = getRecordPhotos(rec);
-                            if (media.length === 0) return null;
-                            return (
-                              <div className="pdf-record-card" key={`pdf-${rec.id}`}>
-                                <div className="pdf-record-meta">
-                                  <strong>{rec.truckNo}</strong> • {rec.date} {rec.inTime || rec.exitTime || rec.time || ""}
-                                  {rec.trailerRtaNo ? ` • RTA: ${rec.trailerRtaNo}` : ""}
-                                  {rec.customer ? ` • ${rec.customer}` : ""}
-                                  {rec.status ? ` • ${rec.status}` : ""}
-                                  {rec.rejectReason ? ` (${rec.rejectReason})` : ""}
-                                </div>
-                                <div className="pdf-photo-grid">
-                                  {media.map((m, idx) => (
-                                    <div className="pdf-photo-item" key={`${rec.id}-p-${idx}`}>
-                                      <img src={m.src} alt={`${rec.truckNo} ${m.label}`} onError={(e) => { e.currentTarget.style.display = "none"; }} />
-                                      {m.href ? <a href={m.href} target="_blank" rel="noreferrer">{m.label}</a> : <span>{m.label}</span>}
-                                    </div>
-                                  ))}
-                                </div>
-                              </div>
-                            );
-                          })}
+                          <span className="mono-time">{String(item.time || "").slice(0, 5)}</span>
                         </div>
-                      </div>
-                    )}
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
 
-                    <div className="report-signature-footer">
-                      <div>Prepared By: _______________________</div>
-                      <div>Control Room: _______________________</div>
-                      <div>Security Supervisor: _______________________</div>
+            {activeTab === "truck-entry" && (
+              <div className="card-panel">
+                <h2>Truck Entry</h2>
+                {controlQueue.some((q) => q.status === "Pending" && q.action === "Allow Entry") && (
+                  <div className="chip-scroll" style={{ marginBottom: "12px" }}>
+                    {controlQueue.filter((q) => q.status === "Pending" && q.action === "Allow Entry").map((q) => (
+                      <button key={q.id} type="button" className="queue-chip" onClick={() => applyQueueToForm(q)}>
+                        📡 Fill: {q.truckNo}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <form onSubmit={submitEntry} className="form-grid">
+                  <div className="form-group">
+                    <label>In Time (Manual / Editable)</label>
+                    <input type="time" value={entryForm.inTime} onChange={(e) => setEntryForm({ ...entryForm, inTime: e.target.value })} required />
+                  </div>
+                  <div className="form-group"><label>Truck Number</label><input value={entryForm.truckNo} onChange={(e) => setEntryForm({ ...entryForm, truckNo: e.target.value })} placeholder="DXB-48291" required /></div>
+                  <div className="form-group"><label>Trailer Number</label><input value={entryForm.trailerNo} onChange={(e) => setEntryForm({ ...entryForm, trailerNo: e.target.value })} /></div>
+                  <div className="form-group"><label>Trailer RTA No</label><input value={entryForm.trailerRtaNo} onChange={(e) => setEntryForm({ ...entryForm, trailerRtaNo: e.target.value })} placeholder="RTA-TR-55412" /></div>
+                  <div className="form-group"><label>Driver Code</label><input value={entryForm.driverCode} onChange={(e) => setEntryForm({ ...entryForm, driverCode: e.target.value })} required /></div>
+                  <div className="form-group"><label>Department</label><select value={entryForm.department} onChange={(e) => setEntryForm({ ...entryForm, department: e.target.value })}>{DEPARTMENTS.map((d) => <option key={d} value={d}>{d}</option>)}</select></div>
+                  <div className="form-group"><label>Load Status</label><select value={entryForm.loadStatus} onChange={(e) => setEntryForm({ ...entryForm, loadStatus: e.target.value })}><option value="Loaded">Loaded</option><option value="Empty">Empty</option></select></div>
+                  <div className="form-group"><label>Seal Number</label><input value={entryForm.sealNo} onChange={(e) => setEntryForm({ ...entryForm, sealNo: e.target.value })} /></div>
+                  <div className="form-group form-group-full">
+                    <label className="switch-row">
+                      <input type="checkbox" checked={entryForm.isReefer} onChange={(e) => setEntryForm({ ...entryForm, isReefer: e.target.checked })} />
+                      <span>Trailer is Reefer (Gallons)</span>
+                    </label>
+                  </div>
+                  {entryForm.isReefer && (
+                    <div className="form-group form-group-full">
+                      <label>Reefer Diesel Quantity (Gallons)</label>
+                      <input type="number" min="0" step="0.1" value={entryForm.reeferDieselQty} onChange={(e) => setEntryForm({ ...entryForm, reeferDieselQty: e.target.value })} placeholder="e.g. 25" required />
+                    </div>
+                  )}
+                  <div className="form-group form-group-full"><label>Damage / Remark</label><textarea rows="2" value={entryForm.damageRemark} onChange={(e) => setEntryForm({ ...entryForm, damageRemark: e.target.value })} /></div>
+                  <PhotoField label="Photos" photos={entryForm.photos} maxPhotos={6} onOpenCamera={() => setCameraTarget("entry")} onAddPhotos={async (files) => appendPhotosToTarget("entry", await readFilesCompressed(files, 6 - entryForm.photos.length), 6)} onRemovePhoto={(idx) => setEntryForm((f) => ({ ...f, photos: f.photos.filter((_, i) => i !== idx) }))} />
+                  <div className="form-group form-group-full"><button type="submit" className="btn-primary">Save Truck Entry</button></div>
+                </form>
+              </div>
+            )}
+
+            {activeTab === "truck-exit" && (
+              <div className="card-panel">
+                <h2>Truck Exit</h2>
+                <form onSubmit={submitExit} className="form-grid">
+                  <div className="form-group">
+                    <label>Exit Time (Manual / Editable)</label>
+                    <input type="time" value={exitForm.exitTime} onChange={(e) => setExitForm({ ...exitForm, exitTime: e.target.value })} required />
+                  </div>
+                  <div className="form-group"><label>Truck Number</label><input value={exitForm.truckNo} onChange={(e) => setExitForm({ ...exitForm, truckNo: e.target.value })} placeholder="DXB-48291" required /></div>
+                  <div className="form-group"><label>Trailer Number</label><input value={exitForm.trailerNo} onChange={(e) => setExitForm({ ...exitForm, trailerNo: e.target.value })} /></div>
+                  <div className="form-group"><label>Trailer RTA No</label><input value={exitForm.trailerRtaNo} onChange={(e) => setExitForm({ ...exitForm, trailerRtaNo: e.target.value })} placeholder="RTA-TR-55412" /></div>
+                  <div className="form-group"><label>Driver Code</label><input value={exitForm.driverCode} onChange={(e) => setExitForm({ ...exitForm, driverCode: e.target.value })} required /></div>
+                  <div className="form-group"><label>Department</label><select value={exitForm.department} onChange={(e) => setExitForm({ ...exitForm, department: e.target.value })}>{DEPARTMENTS.map((d) => <option key={d} value={d}>{d}</option>)}</select></div>
+                  <div className="form-group"><label>Load Status</label><select value={exitForm.loadStatus} onChange={(e) => setExitForm({ ...exitForm, loadStatus: e.target.value })}><option value="Loaded">Loaded</option><option value="Empty">Empty</option></select></div>
+                  <div className="form-group"><label>Seal Number</label><input value={exitForm.sealNo} onChange={(e) => setExitForm({ ...exitForm, sealNo: e.target.value })} /></div>
+                  <div className="form-group form-group-full"><label>Damage / Remark</label><textarea rows="2" value={exitForm.damageRemark} onChange={(e) => setExitForm({ ...exitForm, damageRemark: e.target.value })} /></div>
+                  <PhotoField label="Seal & Temp Photos" photos={exitForm.photos} maxPhotos={6} onOpenCamera={() => setCameraTarget("exit")} onAddPhotos={async (files) => appendPhotosToTarget("exit", await readFilesCompressed(files, 6 - exitForm.photos.length), 6)} onRemovePhoto={(idx) => setExitForm((f) => ({ ...f, photos: f.photos.filter((_, i) => i !== idx) }))} />
+                  <div className="form-group form-group-full"><button type="submit" className="btn-primary">Save Truck Exit</button></div>
+                </form>
+              </div>
+            )}
+
+            {activeTab === "control-room" && (
+              <div className="card-panel">
+                <h2>Control Room Auth</h2>
+                {user.role === "CONTROL_ROOM" ? (
+                  <form onSubmit={addControlAuth} className="form-grid" style={{ marginBottom: "16px" }}>
+                    <div className="form-group"><label>Truck No</label><input value={ctrlForm.truckNo} onChange={(e) => setCtrlForm({ ...ctrlForm, truckNo: e.target.value })} placeholder="DXB-48291" required /></div>
+                    <div className="form-group"><label>Permission</label><select value={ctrlForm.action} onChange={(e) => setCtrlForm({ ...ctrlForm, action: e.target.value })}><option value="Allow Entry">Allow Entry</option><option value="Allow Exit">Allow Exit</option></select></div>
+                    <div className="form-group form-group-full"><label>Authorized By</label><input value={ctrlForm.allowedBy} onChange={(e) => setCtrlForm({ ...ctrlForm, allowedBy: e.target.value })} placeholder="Operator Name" /></div>
+                    <div className="form-group form-group-full"><button type="submit" className="btn-primary">Send Approval to Gate</button></div>
+                  </form>
+                ) : (
+                  <p className="muted-sm" style={{ marginBottom: "12px" }}>Tap a pending truck to auto-fill Entry or Exit.</p>
+                )}
+
+                <div className="record-card-list">
+                  {controlQueue.map((q) => (
+                    <div className="record-card" key={q.id}>
+                      <div className="record-card-top">
+                        <strong>{q.truckNo}</strong>
+                        <span className={`badge ${q.status === "Done" ? "badge-done" : "badge-pending"}`}>{q.status}</span>
+                      </div>
+                      <p className="muted-sm">{q.action} • {q.time} • By {q.allowedBy}</p>
+                      {q.status === "Pending" && (
+                        <button className="btn-success btn-block" onClick={() => applyQueueToForm(q)}>Use in Form</button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+
+                {user.role === "CONTROL_ROOM" && (
+                  <BroadcastAlert user={{ id: user.id, password: sessionPassword }} />
+                )}
+              </div>
+            )}
+
+            {activeTab === "staff" && (
+              <div className="card-panel">
+                <h2>Staff Vehicles</h2>
+                <form onSubmit={submitStaffIn} className="form-grid" style={{ marginBottom: "16px" }}>
+                  <div className="form-group">
+                    <label>In Time (Manual)</label>
+                    <input type="time" value={staffForm.inTime} onChange={(e) => setStaffForm({ ...staffForm, inTime: e.target.value })} required />
+                  </div>
+                  <div className="form-group"><label>Vehicle Number</label><input value={staffForm.vehicleNo} onChange={(e) => setStaffForm({ ...staffForm, vehicleNo: e.target.value })} required /></div>
+                  <div className="form-group form-group-full"><label>Staff Name</label><input value={staffForm.staffName} onChange={(e) => setStaffForm({ ...staffForm, staffName: e.target.value })} required /></div>
+                  <div className="form-group form-group-full"><label>Remark</label><input value={staffForm.remark} onChange={(e) => setStaffForm({ ...staffForm, remark: e.target.value })} /></div>
+                  <div className="form-group form-group-full"><button type="submit" className="btn-primary">Log Staff IN</button></div>
+                </form>
+
+                <div className="record-card-list">
+                  {staffLogs.map((s) => (
+                    <div className="record-card" key={s.id}>
+                      <div className="record-card-top">
+                        <strong>{s.vehicleNo}</strong>
+                        <span className={`badge ${s.outTime ? "badge-done" : "badge-pending"}`}>{s.outTime ? `OUT ${s.outTime}` : "INSIDE"}</span>
+                      </div>
+                      <p className="muted-sm">{s.staffName} • IN {s.inTime}{s.remark ? ` • ${s.remark}` : ""}</p>
+                      {!s.outTime && (
+                        <div className="inline-out-row">
+                          <input
+                            type="time"
+                            value={staffOutTimes[s.id] ?? nowTimeShort()}
+                            onChange={(e) => setStaffOutTimes((p) => ({ ...p, [s.id]: e.target.value }))}
+                          />
+                          <button className="btn-success" onClick={() => markStaffOut(s.id)}>Mark OUT</button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {activeTab === "visitors" && (
+              <div className="card-panel">
+                <h2>Visitors Log</h2>
+                <form onSubmit={submitVisitorIn} className="form-grid" style={{ marginBottom: "16px" }}>
+                  <div className="form-group">
+                    <label>In Time (Manual)</label>
+                    <input type="time" value={visitorForm.inTime} onChange={(e) => setVisitorForm({ ...visitorForm, inTime: e.target.value })} required />
+                  </div>
+                  <div className="form-group"><label>Vehicle No</label><input value={visitorForm.vehicleNo} onChange={(e) => setVisitorForm({ ...visitorForm, vehicleNo: e.target.value })} /></div>
+                  <div className="form-group form-group-full"><label>Visitor Name</label><input value={visitorForm.name} onChange={(e) => setVisitorForm({ ...visitorForm, name: e.target.value })} required /></div>
+                  <div className="form-group"><label>Purpose</label><input value={visitorForm.purpose} onChange={(e) => setVisitorForm({ ...visitorForm, purpose: e.target.value })} required /></div>
+                  <div className="form-group"><label>Allowed By</label><input value={visitorForm.allowedBy} onChange={(e) => setVisitorForm({ ...visitorForm, allowedBy: e.target.value })} required /></div>
+                  <div className="form-group form-group-full"><button type="submit" className="btn-primary">Log Visitor IN</button></div>
+                </form>
+
+                <div className="record-card-list">
+                  {visitors.map((v) => (
+                    <div className="record-card" key={v.id}>
+                      <div className="record-card-top">
+                        <strong>{v.name}</strong>
+                        <span className={`badge ${v.exitTime ? "badge-done" : "badge-pending"}`}>{v.exitTime ? `OUT ${v.exitTime}` : "INSIDE"}</span>
+                      </div>
+                      <p className="muted-sm">{v.vehicleNo || "Walk-in"} • {v.purpose} • IN {v.inTime} • By {v.allowedBy}</p>
+                      {!v.exitTime && (
+                        <div className="inline-out-row">
+                          <input
+                            type="time"
+                            value={visitorOutTimes[v.id] ?? nowTimeShort()}
+                            onChange={(e) => setVisitorOutTimes((p) => ({ ...p, [v.id]: e.target.value }))}
+                          />
+                          <button className="btn-success" onClick={() => markVisitorOut(v.id)}>Mark EXIT</button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {activeTab === "inspection" && (
+              <div className="card-panel">
+                <h2>Daily Inspection</h2>
+                <form onSubmit={submitInspection} className="form-grid">
+                  <div className="form-group">
+                    <label>Time (Manual)</label>
+                    <input type="time" value={inspForm.time} onChange={(e) => setInspForm({ ...inspForm, time: e.target.value })} required />
+                  </div>
+                  <div className="form-group"><label>Customer</label><input value={inspForm.customer} onChange={(e) => setInspForm({ ...inspForm, customer: e.target.value })} required /></div>
+                  <div className="form-group"><label>Truck No</label><input value={inspForm.truckNo} onChange={(e) => setInspForm({ ...inspForm, truckNo: e.target.value })} required /></div>
+                  <div className="form-group"><label>Trailer No</label><input value={inspForm.trailerNo} onChange={(e) => setInspForm({ ...inspForm, trailerNo: e.target.value })} /></div>
+                  <div className="form-group form-group-full"><label>Status</label><select value={inspForm.status} onChange={(e) => setInspForm({ ...inspForm, status: e.target.value })}><option value="Pass">Pass</option><option value="Reject">Rejected</option></select></div>
+                  {inspForm.status === "Reject" && (
+                    <div className="form-group form-group-full"><label>Reject Reason</label><input value={inspForm.rejectReason} onChange={(e) => setInspForm({ ...inspForm, rejectReason: e.target.value })} required /></div>
+                  )}
+                  <PhotoField label="Inspection Photos" photos={inspForm.photos} maxPhotos={10} onOpenCamera={() => setCameraTarget("inspection")} onAddPhotos={async (files) => appendPhotosToTarget("inspection", await readFilesCompressed(files, 10 - inspForm.photos.length), 10)} onRemovePhoto={(idx) => setInspForm((f) => ({ ...f, photos: f.photos.filter((_, i) => i !== idx) }))} />
+                  <div className="form-group form-group-full"><button type="submit" className="btn-primary">Save Inspection</button></div>
+                </form>
+              </div>
+            )}
+
+            {user.role === "CONTROL_ROOM" && activeTab === "search" && (
+              <div className="card-panel">
+                <h2>Truck Search</h2>
+                <div className="search-bar">
+                  <input value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} placeholder="Truck No (e.g. DXB-48291)" />
+                  {searchQuery && <button type="button" className="btn-secondary" onClick={() => setSearchQuery("")}>Clear</button>}
+                </div>
+                {!normalizedQuery ? (
+                  <p className="muted-sm">Enter a truck number to view history.</p>
+                ) : (
+                  <div className="record-card-list">
+                    <h4>Entries ({matchedEntries.length})</h4>
+                    {matchedEntries.map((r) => (
+                      <div className="record-card" key={r.id}>
+                        <strong>{r.date} @ {r.inTime}</strong>
+                        <p className="muted-sm">{r.department} • {r.loadStatus}{r.trailerNo ? ` • Trailer ${r.trailerNo}` : ""}{r.trailerRtaNo ? ` • RTA ${r.trailerRtaNo}` : ""} • Driver {r.driverCode} • {r.reeferDieselQty} Gal</p>
+                      </div>
+                    ))}
+                    <h4>Exits ({matchedExits.length})</h4>
+                    {matchedExits.map((r) => (
+                      <div className="record-card" key={r.id}>
+                        <strong>{r.date} @ {r.exitTime}</strong>
+                        <p className="muted-sm">{r.department} • {r.loadStatus}{r.trailerNo ? ` • Trailer ${r.trailerNo}` : ""}{r.trailerRtaNo ? ` • RTA ${r.trailerRtaNo}` : ""} • Seal {r.sealNo || "-"}</p>
+                      </div>
+                    ))}
+                    <h4>Inspections ({matchedInspections.length})</h4>
+                    {matchedInspections.map((i) => (
+                      <div className="record-card" key={i.id}>
+                        <div className="record-card-top">
+                          <strong>{i.date} @ {i.time}</strong>
+                          <span className={`badge ${i.status === "Pass" ? "badge-pass" : "badge-reject"}`}>
+                            {i.status === "Reject" ? "Rejected" : i.status}
+                          </span>
+                        </div>
+                        <p className="muted-sm">{i.customer}{i.trailerNo ? ` • Trailer ${i.trailerNo}` : ""}{i.rejectReason ? ` • Reason: ${i.rejectReason}` : ""}</p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {user.role === "CONTROL_ROOM" && activeTab === "reports" && (() => {
+              const REPORT_META = {
+                entry: { title: "Truck Entry Report", short: "Truck_Entry_Report" },
+                exit: { title: "Truck Exit Report", short: "Truck_Exit_Report" },
+                staff: { title: "Staff Vehicle Report", short: "Staff_Vehicle_Report" },
+                visitor: { title: "Visitor Log Report", short: "Visitor_Log_Report" },
+                "reefer-diesel": { title: "Reefer Diesel Report", short: "Reefer_Diesel_Report" },
+                "domestic-diesel": { title: "Domestic Diesel Report", short: "Domestic_Diesel_Report" },
+                inspection: { title: "Daily Inspection Report", short: "Daily_Inspection_Report" },
+              };
+              const meta = REPORT_META[reportType] || { title: "Daily Gate Report", short: "Gate_Report" };
+              const deptName = "Allied Transport Security Department";
+
+              const dayEntriesR = entries.filter((r) => normalizeDate(r.date) === reportDate);
+              const dayExitsR = exits.filter((r) => normalizeDate(r.date) === reportDate);
+              const dayStaffR = staffLogs.filter((s) => normalizeDate(s.date) === reportDate);
+              const dayVisitorsR = visitors.filter((v) => normalizeDate(v.date) === reportDate);
+              const dayReeferR = dayEntriesR.filter(
+                (r) => r.isReefer || r.dieselType === "Reefer Trailer" || Number(r.reeferDieselQty) > 0
+              );
+              const dayDomesticR = dayEntriesR.filter((r) => r.department === "DOMESTIC");
+              const inspQuery = inspSearchTruck.trim().toUpperCase();
+              const dayInspR = inspections.filter((i) =>
+                inspQuery ? String(i.truckNo || "").toUpperCase().includes(inspQuery) : normalizeDate(i.date) === reportDate
+              );
+              const totalReeferGal = dayReeferR.reduce((sum, r) => sum + Number(r.reeferDieselQty || 0), 0);
+
+              const activeCount = {
+                entry: dayEntriesR.length,
+                exit: dayExitsR.length,
+                staff: dayStaffR.length,
+                visitor: dayVisitorsR.length,
+                "reefer-diesel": dayReeferR.length,
+                "domestic-diesel": dayDomesticR.length,
+                inspection: dayInspR.length,
+              }[reportType] ?? 0;
+
+              const handleDownloadCsv = () => {
+                const filterTag = inspQuery && reportType === "inspection" ? inspQuery : reportDate;
+                const tag = `${meta.short}_${filterTag}`;
+
+                let headers = [];
+                let rows = [];
+
+                if (reportType === "entry") {
+                  headers = ["Date", "InTime", "TruckNo", "TrailerNo", "TrailerRtaNo", "DriverCode", "Dept", "LoadStatus", "SealNo", "ReeferDieselGal", "DamageRemark", "Officer"];
+                  rows = dayEntriesR.map((r) => [r.date, r.inTime, r.truckNo, r.trailerNo || "-", r.trailerRtaNo || "-", r.driverCode, r.department, r.loadStatus, r.sealNo, r.reeferDieselQty, r.damageRemark, r.officer]);
+                } else if (reportType === "exit") {
+                  headers = ["Date", "ExitTime", "TruckNo", "TrailerNo", "TrailerRtaNo", "DriverCode", "Dept", "LoadStatus", "SealNo", "DamageRemark", "Officer"];
+                  rows = dayExitsR.map((r) => [r.date, r.exitTime, r.truckNo, r.trailerNo || "-", r.trailerRtaNo || "-", r.driverCode, r.department, r.loadStatus, r.sealNo, r.damageRemark, r.officer]);
+                } else if (reportType === "staff") {
+                  headers = ["Date", "VehicleNo", "StaffName", "InTime", "OutTime", "Remark"];
+                  rows = dayStaffR.map((s) => [s.date, s.vehicleNo, s.staffName, s.inTime, s.outTime || "Inside", s.remark]);
+                } else if (reportType === "visitor") {
+                  headers = ["Date", "VehicleNo", "Name", "Purpose", "AllowedBy", "InTime", "ExitTime"];
+                  rows = dayVisitorsR.map((v) => [v.date, v.vehicleNo, v.name, v.purpose, v.allowedBy, v.inTime, v.exitTime || "Inside"]);
+                } else if (reportType === "reefer-diesel") {
+                  headers = ["Date", "InTime", "TruckNo", "TrailerNo", "TrailerRtaNo", "Dept", "DieselQtyGal"];
+                  rows = dayReeferR.map((r) => [r.date, r.inTime, r.truckNo, r.trailerNo || "-", r.trailerRtaNo || "-", r.department, r.reeferDieselQty]);
+                } else if (reportType === "domestic-diesel") {
+                  headers = ["Date", "InTime", "TruckNo", "DriverCode", "LoadStatus", "DieselType"];
+                  rows = dayDomesticR.map((r) => [r.date, r.inTime, r.truckNo, r.driverCode, r.loadStatus, r.dieselType || "Domestic Truck"]);
+                } else if (reportType === "inspection") {
+                  headers = ["Date", "Time", "Customer", "TruckNo", "TrailerNo", "Status", "Reason", "PhotoLinks"];
+                  rows = dayInspR.map((i) => [i.date, i.time, i.customer, i.truckNo, i.trailerNo || "-", i.status === "Reject" ? "Rejected" : i.status, i.rejectReason || "-", i.photoLinks]);
+                }
+
+                downloadReportCsv(tag, ["Report"], [
+                  [deptName],
+                  [meta.title],
+                  ["Report Date", reportDate, "Generated At", `${todayDate()} ${nowTimeShort()}`, "Records", activeCount],
+                  [],
+                  headers,
+                  ...rows,
+                ]);
+                notify(`${meta.title} CSV downloaded`);
+              };
+
+              return (
+                <div className="card-panel">
+                  <div className="section-head no-print">
+                    <h2>Daily Reports</h2>
+                    <input type="date" className="date-input-sm" value={reportDate} onChange={(e) => setReportDate(e.target.value)} />
+                  </div>
+                  <div className="chip-scroll no-print" style={{ marginBottom: "12px" }}>
+                    {REPORT_TYPES.map((rt) => (
+                      <button key={rt.id} type="button" className={`report-tab-btn ${reportType === rt.id ? "active" : ""}`} onClick={() => setReportType(rt.id)}>
+                        {rt.label}
+                      </button>
+                    ))}
+                  </div>
+                  {reportType === "inspection" && (
+                    <input type="text" className="no-print" style={{ marginBottom: "10px" }} placeholder="Search Truck No" value={inspSearchTruck} onChange={(e) => setInspSearchTruck(e.target.value)} />
+                  )}
+                  <div className="report-actions no-print">
+                    <button type="button" className="btn-secondary" onClick={handleDownloadCsv}>📥 CSV</button>
+                    <button type="button" className="btn-primary" onClick={() => window.print()}>🖨️ PDF</button>
+                  </div>
+                  <label className="switch-row no-print" style={{ margin: "8px 0 12px" }}>
+                    <input type="checkbox" checked={includePhotosInPdf} onChange={(e) => setIncludePhotosInPdf(e.target.checked)} />
+                    <span>Include photos in PDF</span>
+                  </label>
+
+                  <div className="report-doc-header">
+                    <div className="report-dept-kicker">{deptName}</div>
+                    <h3 className="report-doc-title">{meta.title}</h3>
+                    <div className="report-doc-meta">
+                      <span>Date: <b>{reportDate}</b></span>
+                      <span>Records: <b>{activeCount}</b></span>
+                      {reportType === "reefer-diesel" && <span>Total: <b>{totalReeferGal} Gal</b></span>}
                     </div>
                   </div>
-                );
-              })()}
-            </main>
-          </div>
-        </>
+
+                  <div className="table-wrap">
+                    {reportType === "entry" && (
+                      <table className="data-table">
+                        <thead><tr><th>Time</th><th>Truck</th><th>Trailer</th><th>RTA No</th><th>Driver</th><th>Dept</th><th>Load</th><th>Gal</th></tr></thead>
+                        <tbody>
+                          {dayEntriesR.map((r) => (
+                            <tr key={r.id}>
+                              <td>{r.inTime}</td>
+                              <td><b>{r.truckNo}</b></td>
+                              <td>{r.trailerNo || "-"}</td>
+                              <td>{r.trailerRtaNo || "-"}</td>
+                              <td>{r.driverCode}</td>
+                              <td>{r.department}</td>
+                              <td>{r.loadStatus}</td>
+                              <td>{r.reeferDieselQty}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
+                    {reportType === "exit" && (
+                      <table className="data-table">
+                        <thead><tr><th>Time</th><th>Truck</th><th>Trailer</th><th>RTA No</th><th>Driver</th><th>Dept</th><th>Seal</th></tr></thead>
+                        <tbody>
+                          {dayExitsR.map((r) => (
+                            <tr key={r.id}>
+                              <td>{r.exitTime}</td>
+                              <td><b>{r.truckNo}</b></td>
+                              <td>{r.trailerNo || "-"}</td>
+                              <td>{r.trailerRtaNo || "-"}</td>
+                              <td>{r.driverCode}</td>
+                              <td>{r.department}</td>
+                              <td>{r.sealNo || "-"}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
+                    {reportType === "staff" && (
+                      <table className="data-table">
+                        <thead><tr><th>Vehicle</th><th>Name</th><th>In</th><th>Out</th></tr></thead>
+                        <tbody>
+                          {dayStaffR.map((s) => (
+                            <tr key={s.id}><td><b>{s.vehicleNo}</b></td><td>{s.staffName}</td><td>{s.inTime}</td><td>{s.outTime || "Inside"}</td></tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
+                    {reportType === "visitor" && (
+                      <table className="data-table">
+                        <thead><tr><th>Name</th><th>Purpose</th><th>In</th><th>Out</th></tr></thead>
+                        <tbody>
+                          {dayVisitorsR.map((v) => (
+                            <tr key={v.id}><td><b>{v.name}</b></td><td>{v.purpose}</td><td>{v.inTime}</td><td>{v.exitTime || "Inside"}</td></tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
+                    {reportType === "reefer-diesel" && (
+                      <table className="data-table">
+                        <thead><tr><th>Time</th><th>Truck</th><th>Trailer</th><th>RTA No</th><th>Dept</th><th>Diesel (Gal)</th></tr></thead>
+                        <tbody>
+                          {dayReeferR.map((r) => (
+                            <tr key={r.id}>
+                              <td>{r.inTime}</td>
+                              <td><b>{r.truckNo}</b></td>
+                              <td>{r.trailerNo || "-"}</td>
+                              <td>{r.trailerRtaNo || "-"}</td>
+                              <td>{r.department}</td>
+                              <td><b>{r.reeferDieselQty} Gal</b></td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
+                    {reportType === "domestic-diesel" && (
+                      <table className="data-table">
+                        <thead><tr><th>Time</th><th>Truck</th><th>Driver</th><th>Load</th></tr></thead>
+                        <tbody>
+                          {dayDomesticR.map((r) => (
+                            <tr key={r.id}><td>{r.inTime}</td><td><b>{r.truckNo}</b></td><td>{r.driverCode}</td><td>{r.loadStatus}</td></tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
+                    {reportType === "inspection" && (
+                      <table className="data-table">
+                        <thead><tr><th>Date</th><th>Truck</th><th>Trailer</th><th>Customer</th><th>Status</th><th>Reason</th></tr></thead>
+                        <tbody>
+                          {dayInspR.map((i) => (
+                            <tr key={i.id}>
+                              <td>{i.date}</td>
+                              <td><b>{i.truckNo}</b></td>
+                              <td>{i.trailerNo || "-"}</td>
+                              <td>{i.customer}</td>
+                              <td>{i.status === "Reject" ? "Rejected" : i.status}</td>
+                              <td>{i.rejectReason || "-"}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
+                  </div>
+
+                  {includePhotosInPdf && ["entry", "exit", "inspection"].includes(reportType) && (
+                    <div className="pdf-photo-section">
+                      {(reportType === "entry" ? dayEntriesR : reportType === "exit" ? dayExitsR : dayInspR).map((rec) => {
+                        const media = getRecordPhotos(rec);
+                        const isInsp = reportType === "inspection";
+                        const statusLabel = rec.status === "Reject" ? "Rejected" : rec.status || "Pass";
+                        const reasonText = rec.rejectReason?.trim() || (rec.status === "Pass" ? "No rejection reason" : "-");
+
+                        if (!isInsp && media.length === 0) return null;
+
+                        return (
+                          <div className="pdf-record-card" key={`pdf-${rec.id}`}>
+                            <div className="pdf-record-meta">
+                              <div>
+                                <strong>{rec.truckNo}</strong> • {rec.date}
+                                {rec.trailerNo && <span> • Trailer: <b>{rec.trailerNo}</b></span>}
+                                {!isInsp && rec.trailerRtaNo && <span> • RTA: <b>{rec.trailerRtaNo}</b></span>}
+                                {isInsp && <span> • Customer: <b>{rec.customer || "-"}</b></span>}
+                              </div>
+                              {isInsp && (
+                                <span className={`badge ${rec.status === "Reject" ? "badge-reject" : "badge-pass"}`}>
+                                  {statusLabel}
+                                </span>
+                              )}
+                            </div>
+
+                            {media.length > 0 && (
+                              <div className={`pdf-photo-grid ${isInsp ? "collage-grid" : ""}`}>
+                                {media.map((m, idx) => (
+                                  <img key={`${rec.id}-p-${idx}`} src={m.src} alt={m.label} className="pdf-photo-img" />
+                                ))}
+                              </div>
+                            )}
+
+                            {isInsp && (
+                              <div className="pdf-reason-footer">
+                                <strong>Reason:</strong> {reasonText}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+          </main>
+
+          {moreSheetOpen && (
+            <div className="sheet-backdrop no-print" onClick={() => setMoreSheetOpen(false)}>
+              <div className="bottom-sheet" onClick={(e) => e.stopPropagation()}>
+                <div className="sheet-handle" />
+                <div className="sheet-user-row">
+                  <div>
+                    <strong>{user.name}</strong>
+                    <p className="muted-sm">{user.id} • {user.role}</p>
+                  </div>
+                  <button className="btn-danger-sm" onClick={handleLogout}>Logout</button>
+                </div>
+                <div className="sheet-grid">
+                  {secondaryTabs.map((item) => (
+                    <button key={item.id} className={`sheet-tile ${activeTab === item.id ? "active" : ""}`} onClick={() => selectTab(item.id)}>
+                      <span className="sheet-icon">{item.icon}</span>
+                      <span>{item.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          <nav className="bottom-nav no-print">
+            {primaryTabs.map((item) => (
+              <button
+                key={item.id}
+                className={`bottom-nav-item ${activeTab === item.id ? "active" : ""}`}
+                onClick={() => selectTab(item.id)}
+              >
+                <span className="nav-icon">{item.icon}</span>
+                <span className="nav-text">{item.label}</span>
+              </button>
+            ))}
+            <button
+              className={`bottom-nav-item ${moreSheetOpen || isSecondaryActive ? "active" : ""}`}
+              onClick={() => setMoreSheetOpen((o) => !o)}
+            >
+              <span className="nav-icon">☰</span>
+              <span className="nav-text">More</span>
+            </button>
+          </nav>
+        </div>
       )}
 
       <LiveCameraModal
-        open={Boolean(cameraTarget && cameraMeta)} title={cameraMeta?.title} maxPhotos={cameraMeta?.max || 10}
-        currentCount={cameraMeta?.count || 0} onCapture={handleLiveCapture} onClose={() => setCameraTarget(null)} onError={notify}
+        open={Boolean(cameraTarget && cameraMeta)}
+        title={cameraMeta?.title}
+        maxPhotos={cameraMeta?.max || 10}
+        currentCount={cameraMeta?.count || 0}
+        onCapture={handleLiveCapture}
+        onClose={() => setCameraTarget(null)}
+        onError={notify}
       />
       {toast && <div className="toast-msg">{toast}</div>}
     </div>
