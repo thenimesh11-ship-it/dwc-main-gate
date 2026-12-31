@@ -1,4 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from "react";
+import { Capacitor } from "@capacitor/core";
+import { Filesystem, Directory } from "@capacitor/filesystem";
+import { Share } from "@capacitor/share";
 import "./App.css";
 import BroadcastAlert from "./BroadcastAlert";
 import {
@@ -65,15 +68,18 @@ const formatTimeForSave = (t) => {
 
 const parsePhotoLinks = (links) =>
   String(links || "")
-    .split("|")
+    .split(/\s*\|\s*|\s*,\s*|\n+/)
     .map((u) => u.trim())
     .filter(Boolean);
 
 const getDriveThumbnailUrl = (url) => {
+  const clean = String(url || "").trim();
+  if (!clean) return "";
+  if (clean.startsWith("data:image/")) return clean;
   const match =
-    String(url || "").match(/\/d\/([a-zA-Z0-9_-]+)/) ||
-    String(url || "").match(/[?&]id=([a-zA-Z0-9_-]+)/);
-  return match ? `https://drive.google.com/thumbnail?id=${match[1]}&sz=w600` : url;
+    clean.match(/\/d\/([a-zA-Z0-9_-]+)/) ||
+    clean.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+  return match ? `https://drive.google.com/thumbnail?id=${match[1]}&sz=w1000` : clean;
 };
 
 const getRecordPhotos = (record) => {
@@ -91,16 +97,111 @@ const getRecordPhotos = (record) => {
   }));
 };
 
-const downloadReportCsv = (filename, headers, rows) => {
+const textToBase64Utf8 = (text) => {
+  const bytes = new TextEncoder().encode(text);
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+};
+
+const saveAndShareNativeFile = async ({ filename, mimeType, base64Data, title }) => {
+  const safeName = filename.replace(/[^a-zA-Z0-9._-]/g, "_");
+  const written = await Filesystem.writeFile({
+    path: safeName,
+    data: base64Data,
+    directory: Directory.Cache,
+  });
+
+  await Share.share({
+    title: title || safeName,
+    text: title || safeName,
+    url: written.uri,
+    dialogTitle: "Save or Share Report",
+  });
+  return mimeType;
+};
+
+const downloadReportCsv = async (filename, headers, rows, onNotify) => {
   const escape = (val) => `"${String(val ?? "").replace(/"/g, '""')}"`;
-  const csv = [headers.map(escape).join(","), ...rows.map((r) => r.map(escape).join(","))].join("\n");
+  const csv = `\uFEFF${[headers.map(escape).join(","), ...rows.map((r) => r.map(escape).join(","))].join("\n")}`;
+  const fullName = `${filename}.csv`;
+
+  if (Capacitor.isNativePlatform()) {
+    try {
+      await saveAndShareNativeFile({
+        filename: fullName,
+        mimeType: "text/csv",
+        base64Data: textToBase64Utf8(csv),
+        title: fullName,
+      });
+      onNotify?.(`${fullName} ready to save/share`);
+      return;
+    } catch (err) {
+      onNotify?.(`Native export failed: ${err?.message || "Check Filesystem/Share plugins"}`);
+      return;
+    }
+  }
+
   const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `${filename}.csv`;
+  a.download = fullName;
   a.click();
   URL.revokeObjectURL(url);
+  onNotify?.(`${fullName} downloaded`);
+};
+
+const exportReportPdfOrPrint = async ({ filename, title, containerEl, onNotify }) => {
+  if (!Capacitor.isNativePlatform()) {
+    window.print();
+    return;
+  }
+
+  try {
+    const cloned = containerEl ? containerEl.cloneNode(true) : null;
+    cloned?.querySelectorAll(".no-print").forEach((el) => el.remove());
+
+    const html = `<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>${title}</title>
+  <style>
+    body { font-family: Arial, sans-serif; color: #111827; padding: 16px; margin: 0; }
+    h2, h3 { margin: 0 0 8px; }
+    .report-doc-header { border-bottom: 2px solid #111827; padding-bottom: 8px; margin-bottom: 12px; }
+    .report-doc-meta { display: flex; gap: 16px; flex-wrap: wrap; font-size: 13px; }
+    .table-wrap { overflow-x: auto; margin-bottom: 16px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { border: 1px solid #cbd5e1; padding: 6px 8px; text-align: left; }
+    th { background: #f1f5f9; }
+    .pdf-record-card { border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px; margin-bottom: 12px; page-break-inside: avoid; }
+    .pdf-record-meta { display: flex; justify-content: space-between; margin-bottom: 8px; font-size: 12px; }
+    .pdf-photo-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+    .pdf-photo-img { width: 100%; height: 180px; object-fit: cover; border-radius: 4px; }
+    .pdf-reason-footer { margin-top: 8px; font-size: 12px; }
+  </style>
+</head>
+<body>
+  ${cloned ? cloned.innerHTML : `<h3>${title}</h3>`}
+</body>
+</html>`;
+
+    const fullName = `${filename}.html`;
+    await saveAndShareNativeFile({
+      filename: fullName,
+      mimeType: "text/html",
+      base64Data: textToBase64Utf8(html),
+      title: `${title} (Open in browser/viewer to Save as PDF)`,
+    });
+    onNotify?.("Report prepared — choose Save to Drive/Files or Print to PDF");
+  } catch (err) {
+    onNotify?.(`PDF/Share failed: ${err?.message || "Check Capacitor plugins"}`);
+  }
 };
 
 const playAlertBeep = () => {
@@ -340,6 +441,8 @@ export default function App() {
   const [inspSearchTruck, setInspSearchTruck] = useState("");
   const [includePhotosInPdf, setIncludePhotosInPdf] = useState(true);
 
+  const reportExportRef = useRef(null);
+
   const [controlQueue, setControlQueue] = useState(() => loadStorage("dwc_ctrl_queue", []));
   const [entries, setEntries] = useState(() => loadStorage("dwc_entries", []));
   const [exits, setExits] = useState(() => loadStorage("dwc_exits", []));
@@ -442,7 +545,7 @@ export default function App() {
               damageRemark: r.damageRemark,
               loadStatus: r.loadStatus,
               sealNo: r.sealNo,
-              photoLinks: r.photoLinks || "",
+              photoLinks: r.photoLinks || r.PhotoLinks || "",
               photos: [],
               officer: r.officerId,
             }))
@@ -462,7 +565,7 @@ export default function App() {
               loadStatus: r.loadStatus,
               sealNo: r.sealNo,
               damageRemark: r.damageRemark,
-              photoLinks: r.photoLinks || "",
+              photoLinks: r.photoLinks || r.PhotoLinks || "",
               photos: [],
               officer: r.officerId,
             }))
@@ -508,7 +611,7 @@ export default function App() {
               trailerNo: i.trailerNo || i.TrailerNo || "",
               status: i.status,
               rejectReason: i.rejectReason || "",
-              photoLinks: i.photoLinks || "",
+              photoLinks: i.photoLinks || i.PhotoLinks || "",
               photos: [],
               officer: i.officerId,
             }))
@@ -1249,10 +1352,10 @@ export default function App() {
                 inspection: dayInspR.length,
               }[reportType] ?? 0;
 
-              const handleDownloadCsv = () => {
-                const filterTag = inspQuery && reportType === "inspection" ? inspQuery : reportDate;
-                const tag = `${meta.short}_${filterTag}`;
+              const filterTag = inspQuery && reportType === "inspection" ? inspQuery : reportDate;
+              const tag = `${meta.short}_${filterTag}`;
 
+              const handleDownloadCsv = () => {
                 let headers = [];
                 let rows = [];
 
@@ -1279,19 +1382,23 @@ export default function App() {
                   rows = dayInspR.map((i) => [i.date, i.time, i.customer, i.truckNo, i.trailerNo || "-", i.status === "Reject" ? "Rejected" : i.status, i.rejectReason || "-", i.photoLinks]);
                 }
 
-                downloadReportCsv(tag, ["Report"], [
-                  [deptName],
-                  [meta.title],
-                  ["Report Date", reportDate, "Generated At", `${todayDate()} ${nowTimeShort()}`, "Records", activeCount],
-                  [],
-                  headers,
-                  ...rows,
-                ]);
-                notify(`${meta.title} CSV downloaded`);
+                downloadReportCsv(
+                  tag,
+                  ["Report"],
+                  [
+                    [deptName],
+                    [meta.title],
+                    ["Report Date", reportDate, "Generated At", `${todayDate()} ${nowTimeShort()}`, "Records", activeCount],
+                    [],
+                    headers,
+                    ...rows,
+                  ],
+                  notify
+                );
               };
 
               return (
-                <div className="card-panel">
+                <div className="card-panel" ref={reportExportRef}>
                   <div className="section-head no-print">
                     <h2>Daily Reports</h2>
                     <input type="date" className="date-input-sm" value={reportDate} onChange={(e) => setReportDate(e.target.value)} />
@@ -1308,7 +1415,20 @@ export default function App() {
                   )}
                   <div className="report-actions no-print">
                     <button type="button" className="btn-secondary" onClick={handleDownloadCsv}>📥 CSV</button>
-                    <button type="button" className="btn-primary" onClick={() => window.print()}>🖨️ PDF</button>
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      onClick={() =>
+                        exportReportPdfOrPrint({
+                          filename: tag,
+                          title: meta.title,
+                          containerEl: reportExportRef.current,
+                          onNotify: notify,
+                        })
+                      }
+                    >
+                      🖨️ PDF
+                    </button>
                   </div>
                   <label className="switch-row no-print" style={{ margin: "8px 0 12px" }}>
                     <input type="checkbox" checked={includePhotosInPdf} onChange={(e) => setIncludePhotosInPdf(e.target.checked)} />
@@ -1458,7 +1578,17 @@ export default function App() {
                             {media.length > 0 && (
                               <div className={`pdf-photo-grid ${isInsp ? "collage-grid" : ""}`}>
                                 {media.map((m, idx) => (
-                                  <img key={`${rec.id}-p-${idx}`} src={m.src} alt={m.label} className="pdf-photo-img" />
+                                  <div key={`${rec.id}-p-${idx}`} className="pdf-photo-item">
+                                    <img
+                                      src={m.src}
+                                      alt={m.label}
+                                      className="pdf-photo-img"
+                                      loading="lazy"
+                                      onError={(e) => {
+                                        e.currentTarget.style.display = "none";
+                                      }}
+                                    />
+                                  </div>
                                 ))}
                               </div>
                             )}
